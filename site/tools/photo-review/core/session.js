@@ -11,6 +11,9 @@ import {
   isValidRating,
 } from './schema.js';
 
+export const SIDECAR_WRITE_DEBOUNCE_MS = 1500;
+export const SIDECAR_WRITE_MAX_WAIT_MS = 10000;
+
 function parseTimestampMs(value) {
   if (typeof value !== 'string' || value.length === 0) return null;
   const ms = Date.parse(value);
@@ -324,4 +327,143 @@ export function prepareExportRecord(
   }
 
   return next;
+}
+
+export function computeSidecarWriteDelayMs(
+  elapsedSinceFirstPendingMs,
+  {
+    debounceMs = SIDECAR_WRITE_DEBOUNCE_MS,
+    maxWaitMs = SIDECAR_WRITE_MAX_WAIT_MS,
+  } = {},
+) {
+  const safeDebounce =
+    typeof debounceMs === 'number' && Number.isFinite(debounceMs)
+      ? Math.max(0, debounceMs)
+      : SIDECAR_WRITE_DEBOUNCE_MS;
+  const safeMaxWait =
+    typeof maxWaitMs === 'number' && Number.isFinite(maxWaitMs)
+      ? Math.max(0, maxWaitMs)
+      : SIDECAR_WRITE_MAX_WAIT_MS;
+  const elapsed =
+    typeof elapsedSinceFirstPendingMs === 'number' &&
+    Number.isFinite(elapsedSinceFirstPendingMs) &&
+    elapsedSinceFirstPendingMs > 0
+      ? elapsedSinceFirstPendingMs
+      : 0;
+
+  const remainingMaxWait = Math.max(0, safeMaxWait - elapsed);
+  return Math.max(0, Math.min(safeDebounce, remainingMaxWait));
+}
+
+function buildNormalizedEntryLookup(map) {
+  const lookup = new Map();
+  if (!map || typeof map !== 'object') return lookup;
+  for (const [rawPath, entry] of Object.entries(map)) {
+    if (!entry || typeof entry !== 'object') continue;
+    lookup.set(normalizeRelativePath(rawPath), entry);
+  }
+  return lookup;
+}
+
+export function pickPendingRecord(record, pendingPaths) {
+  if (!record || typeof record !== 'object') {
+    throw new TypeError('record must be an object.');
+  }
+
+  const photosLookup = buildNormalizedEntryLookup(record.photos);
+  const orphansLookup = buildNormalizedEntryLookup(record.orphans);
+  const normalizedPaths = new Set();
+
+  if (pendingPaths && typeof pendingPaths[Symbol.iterator] === 'function') {
+    for (const rawPath of pendingPaths) {
+      if (typeof rawPath !== 'string' || rawPath.length === 0) continue;
+      normalizedPaths.add(normalizeRelativePath(rawPath));
+    }
+  }
+
+  const sortedPaths = [...normalizedPaths].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  const photos = {};
+  const orphans = {};
+
+  for (const relPath of sortedPaths) {
+    if (photosLookup.has(relPath)) {
+      photos[relPath] = clonePhotoEntry(photosLookup.get(relPath));
+    }
+    if (orphansLookup.has(relPath)) {
+      orphans[relPath] = clonePhotoEntry(orphansLookup.get(relPath));
+    }
+  }
+
+  const next = {
+    format: record.format,
+    version: record.version,
+    albumId: record.albumId,
+    rootName: record.rootName,
+    savedAt: record.savedAt,
+    photos,
+    orphans,
+  };
+
+  if (record.session !== undefined) {
+    next.session = { ...record.session };
+  }
+
+  return next;
+}
+
+export function capturePendingVersions(record, pendingPaths) {
+  if (!record || typeof record !== 'object') {
+    throw new TypeError('record must be an object.');
+  }
+
+  const photosLookup = buildNormalizedEntryLookup(record.photos);
+  const orphansLookup = buildNormalizedEntryLookup(record.orphans);
+  const versions = {};
+
+  if (pendingPaths && typeof pendingPaths[Symbol.iterator] === 'function') {
+    for (const rawPath of pendingPaths) {
+      if (typeof rawPath !== 'string' || rawPath.length === 0) continue;
+      const relPath = normalizeRelativePath(rawPath);
+      const entry = photosLookup.get(relPath) ?? orphansLookup.get(relPath);
+      if (entry && typeof entry.updatedAt === 'string') {
+        versions[relPath] = entry.updatedAt;
+      }
+    }
+  }
+
+  return versions;
+}
+
+export function selectConfirmedPendingPaths(writtenVersions, currentRecord) {
+  if (!currentRecord || typeof currentRecord !== 'object') {
+    throw new TypeError('currentRecord must be an object.');
+  }
+  if (!writtenVersions || typeof writtenVersions !== 'object') {
+    return [];
+  }
+
+  const entries =
+    writtenVersions instanceof Map
+      ? [...writtenVersions.entries()]
+      : Object.entries(writtenVersions);
+
+  const photosLookup = buildNormalizedEntryLookup(currentRecord.photos);
+  const orphansLookup = buildNormalizedEntryLookup(currentRecord.orphans);
+  const confirmed = [];
+
+  for (const [rawPath, writtenUpdatedAt] of entries) {
+    if (typeof rawPath !== 'string' || rawPath.length === 0) continue;
+    const relPath = normalizeRelativePath(rawPath);
+    const currentEntry =
+      photosLookup.get(relPath) ?? orphansLookup.get(relPath) ?? null;
+
+    if (!currentEntry || currentEntry.updatedAt === writtenUpdatedAt) {
+      confirmed.push(relPath);
+    }
+  }
+
+  confirmed.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return confirmed;
 }

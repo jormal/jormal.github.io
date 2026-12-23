@@ -210,6 +210,82 @@
   padding-left: 0.85rem;
 }
 
+.pr-open-notice code,
+.pr-landing-lead code {
+  background: var(--paper-deep);
+  border: 1px solid var(--line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82em;
+  padding: 0.05rem 0.3rem;
+}
+
+.pr-recent-folders {
+  border-top: 1px solid var(--line);
+  margin-top: 2rem;
+  padding-top: 1.75rem;
+}
+
+.pr-recent-title {
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  font-weight: 400;
+  margin: 0 0 0.85rem;
+}
+
+.pr-recent-list {
+  display: grid;
+  gap: 0.65rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pr-recent-card {
+  align-items: center;
+  background: var(--paper-deep);
+  border: 1px solid var(--line);
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  padding: 0.85rem 1rem;
+}
+
+.pr-recent-info {
+  min-width: 0;
+}
+
+.pr-recent-name {
+  font-size: 0.94rem;
+  font-weight: 700;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-recent-meta {
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin: 0.2rem 0 0;
+}
+
+.pr-recent-actions {
+  flex: 0 0 auto;
+}
+
+.pr-recent-btn {
+  font-size: 0.84rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.9rem;
+}
+
+@media (max-width: 600px) {
+  .pr-recent-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 .pr-noscript {
   background: var(--paper-deep);
   border: 1px solid var(--accent);
@@ -475,8 +551,32 @@
   background: var(--pr-surface-hover);
 }
 
+.pr-status-pill.is-folder {
+  border-color: var(--pr-border-strong);
+  border-style: solid;
+}
+
+.pr-status-pill.is-saving {
+  border-color: var(--pr-border-strong);
+  border-style: solid;
+  color: var(--pr-text-muted);
+}
+
 .pr-status-pill.is-browser {
   border-style: dashed;
+}
+
+.pr-status-pill.is-permission {
+  border-color: var(--pr-accent-border);
+  border-style: dashed;
+  color: var(--pr-focus);
+}
+
+.pr-status-pill.is-error {
+  border-color: var(--pr-error-border);
+  border-style: solid;
+  border-width: 2px;
+  color: var(--pr-error-border);
 }
 
 .pr-status-pill.is-warning {
@@ -569,6 +669,10 @@
   border-bottom-color: var(--pr-accent-border);
 }
 
+.pr-banner.is-error {
+  border-bottom-color: var(--pr-error-border);
+}
+
 .pr-banner-message {
   color: var(--pr-text);
   flex: 1 1 auto;
@@ -579,6 +683,10 @@
 
 .pr-banner.is-warning .pr-banner-message {
   color: var(--pr-focus);
+}
+
+.pr-banner.is-error .pr-banner-message {
+  color: var(--pr-error-border);
 }
 
 .pr-banner-actions {

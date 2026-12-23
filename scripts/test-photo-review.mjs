@@ -98,15 +98,21 @@ import {
   resolveSaveStatus,
 } from '../site/tools/photo-review/core/status.js';
 import {
+  SIDECAR_WRITE_DEBOUNCE_MS,
+  SIDECAR_WRITE_MAX_WAIT_MS,
   applyPhotoUpdate,
+  capturePendingVersions,
+  computeSidecarWriteDelayMs,
   countRatedEntries,
   countStoredEntries,
   findFirstUnratedIndex,
   getLatestTimestamp,
+  pickPendingRecord,
   prepareExportRecord,
   resolveAlbumIdentification,
   resolveInitialPhotoIndex,
   selectBestAlbumMatch,
+  selectConfirmedPendingPaths,
 } from '../site/tools/photo-review/core/session.js';
 
 const cases = [];
@@ -446,11 +452,53 @@ test('schema: verifies written content equals re-read content', () => {
     }),
   );
 
+  const modifiedSessionPath = serializeRecord(
+    makeRecord({
+      session: { lastPath: 'day2/IMG_0002.HEIC' },
+    }),
+  );
+  const withoutSessionRecord = makeRecord();
+  delete withoutSessionRecord.session;
+  const withoutSession = serializeRecord(withoutSessionRecord);
+
+  const reorderedJson = JSON.stringify({
+    orphans: {
+      'day0/B.JPG': makePhotoEntry({ rating: 1 }),
+      'day0/A.JPG': makePhotoEntry({ rating: 2 }),
+    },
+    photos: {
+      'day1/B.JPG': makePhotoEntry({ rating: 5, note: 'second' }),
+      'day1/A.JPG': makePhotoEntry({ rating: 4, note: 'first' }),
+    },
+    session: { lastPath: 'day1/A.JPG' },
+    savedAt: '2026-12-23T03:00:00.000Z',
+    rootName: '2026-Iberia',
+    albumId: 'album-0001-fixed',
+    version: SCHEMA_VERSION,
+    format: RECORD_FORMAT,
+  });
+  const canonicalMulti = serializeRecord(
+    makeRecord({
+      session: { lastPath: 'day1/A.JPG' },
+      photos: {
+        'day1/A.JPG': makePhotoEntry({ rating: 4, note: 'first' }),
+        'day1/B.JPG': makePhotoEntry({ rating: 5, note: 'second' }),
+      },
+      orphans: {
+        'day0/A.JPG': makePhotoEntry({ rating: 2 }),
+        'day0/B.JPG': makePhotoEntry({ rating: 1 }),
+      },
+    }),
+  );
+
   assert.equal(isRecordContentEqual(written, written), true);
   assert.equal(isRecordContentEqual(written, compactSame), true);
   assert.equal(isRecordContentEqual(record, written), true);
+  assert.equal(isRecordContentEqual(canonicalMulti, reorderedJson), true);
   assert.equal(isRecordContentEqual(written, modified), false);
   assert.equal(isRecordContentEqual(written, modifiedNote), false);
+  assert.equal(isRecordContentEqual(written, modifiedSessionPath), false);
+  assert.equal(isRecordContentEqual(written, withoutSession), false);
   assert.equal(isRecordContentEqual(written, modifiedOrphans), false);
   assert.equal(
     isRecordContentEqual(modifiedOrphans, modifiedOrphanNote),
@@ -2321,6 +2369,144 @@ test('status: resolves saved-in-browser threshold and leave confirmation at 0, 1
   );
 });
 
+test('status: resolves all folder-handle statuses, priority order, and leave confirmation rules', () => {
+  // saved-to-folder: clean handle session with write permission.
+  assert.deepEqual(
+    resolveSaveStatus({
+      hasDirectoryHandle: true,
+      hasWritePermission: true,
+      pendingCount: 0,
+      isWriting: false,
+      unexportedCount: 250,
+    }),
+    {
+      status: SAVE_STATUSES.SAVED_TO_FOLDER,
+      readOnlyReason: null,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: false,
+    },
+  );
+
+  // saving: always needs leave confirmation (both when pending > 0 and when actively writing).
+  assert.deepEqual(
+    resolveSaveStatus({
+      hasDirectoryHandle: true,
+      hasWritePermission: true,
+      pendingCount: 2,
+      isWriting: false,
+    }),
+    {
+      status: SAVE_STATUSES.SAVING,
+      readOnlyReason: null,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: true,
+    },
+  );
+  assert.deepEqual(
+    resolveSaveStatus({
+      hasDirectoryHandle: true,
+      hasWritePermission: true,
+      pendingCount: 0,
+      isWriting: true,
+    }),
+    {
+      status: SAVE_STATUSES.SAVING,
+      readOnlyReason: null,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: true,
+    },
+  );
+
+  // permission-needed: leave confirmation only when pendingCount >= 1; no >100 warning.
+  assert.deepEqual(
+    resolveSaveStatus({
+      hasDirectoryHandle: true,
+      hasWritePermission: false,
+      pendingCount: 0,
+      unexportedCount: 200,
+    }),
+    {
+      status: SAVE_STATUSES.PERMISSION_NEEDED,
+      readOnlyReason: null,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: false,
+    },
+  );
+  assert.deepEqual(
+    resolveSaveStatus({
+      hasDirectoryHandle: true,
+      hasWritePermission: false,
+      hasWriteError: true,
+      isWriting: true,
+      pendingCount: 150,
+    }),
+    {
+      status: SAVE_STATUSES.PERMISSION_NEEDED,
+      readOnlyReason: null,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: true,
+    },
+  );
+
+  // error: beats saving; leave confirmation only when pendingCount >= 1; no >100 warning.
+  assert.deepEqual(
+    resolveSaveStatus({
+      hasDirectoryHandle: true,
+      hasWritePermission: true,
+      hasWriteError: true,
+      isWriting: true,
+      pendingCount: 0,
+    }),
+    {
+      status: SAVE_STATUSES.ERROR,
+      readOnlyReason: null,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: false,
+    },
+  );
+  assert.deepEqual(
+    resolveSaveStatus({
+      hasDirectoryHandle: true,
+      hasWritePermission: true,
+      hasWriteError: true,
+      isWriting: false,
+      pendingCount: 120,
+    }),
+    {
+      status: SAVE_STATUSES.ERROR,
+      readOnlyReason: null,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: true,
+    },
+  );
+
+  // read-only always takes top priority over folder-handle states.
+  assert.deepEqual(
+    resolveSaveStatus({
+      readOnlyReason: READ_ONLY_REASONS.OTHER_TAB,
+      hasDirectoryHandle: true,
+      hasWritePermission: false,
+      hasWriteError: true,
+      isWriting: true,
+      pendingCount: 10,
+    }),
+    {
+      status: SAVE_STATUSES.READ_ONLY,
+      readOnlyReason: READ_ONLY_REASONS.OTHER_TAB,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: false,
+    },
+  );
+});
+
 // ============================================================================
 // core/session
 // ============================================================================
@@ -2691,6 +2877,99 @@ test('session: resolves baseline timestamps, initial position, counts, and expor
     }),
     future,
   );
+});
+
+test('session: computes folder write delay with 1.5s debounce and 10s max wait bounds', () => {
+  assert.equal(SIDECAR_WRITE_DEBOUNCE_MS, 1500);
+  assert.equal(SIDECAR_WRITE_MAX_WAIT_MS, 10000);
+
+  assert.equal(computeSidecarWriteDelayMs(0), 1500);
+  assert.equal(computeSidecarWriteDelayMs(-250), 1500);
+  assert.equal(computeSidecarWriteDelayMs(4000), 1500);
+  assert.equal(computeSidecarWriteDelayMs(8500), 1500);
+  assert.equal(computeSidecarWriteDelayMs(9000), 1000);
+  assert.equal(computeSidecarWriteDelayMs(9750), 250);
+  assert.equal(computeSidecarWriteDelayMs(10000), 0);
+  assert.equal(computeSidecarWriteDelayMs(12500), 0);
+});
+
+test('session: picks pending-only record entries and keeps entries modified again during write', () => {
+  const nfcPath = '여행/사진_1.JPG'.normalize('NFC');
+  const nfdPath = '여행/사진_1.JPG'.normalize('NFD');
+  const fullRecord = makeRecord({
+    photos: {
+      [nfcPath]: makePhotoEntry({
+        rating: 5,
+        updatedAt: '2026-12-23T04:00:00.000Z',
+      }),
+      'day1/STAY.JPG': makePhotoEntry({
+        rating: 3,
+        updatedAt: '2026-12-23T04:01:00.000Z',
+      }),
+      'day1/CLEAN.JPG': makePhotoEntry({
+        rating: 2,
+        updatedAt: '2026-12-23T04:02:00.000Z',
+      }),
+    },
+    orphans: {
+      'day0/ORPHAN.JPG': makePhotoEntry({
+        rating: 4,
+        updatedAt: '2026-12-23T04:03:00.000Z',
+      }),
+    },
+  });
+
+  const snapshotBefore = JSON.stringify(fullRecord);
+  const pendingSubset = pickPendingRecord(fullRecord, [
+    nfdPath,
+    'day1/STAY.JPG',
+    'day0/ORPHAN.JPG',
+    'day1/MISSING.JPG',
+  ]);
+
+  assert.equal(JSON.stringify(fullRecord), snapshotBefore);
+  assert.equal(validateRecord(pendingSubset).valid, true);
+  assert.deepEqual(Object.keys(pendingSubset.photos), [
+    'day1/STAY.JPG',
+    nfcPath,
+  ]);
+  assert.deepEqual(Object.keys(pendingSubset.orphans), ['day0/ORPHAN.JPG']);
+
+  const emptyPending = pickPendingRecord(fullRecord, []);
+  assert.equal(validateRecord(emptyPending).valid, true);
+  assert.deepEqual(emptyPending.photos, {});
+  assert.deepEqual(emptyPending.orphans, {});
+
+  // Snapshot versions when write begins.
+  const writtenVersions = capturePendingVersions(fullRecord, [
+    nfdPath,
+    'day1/STAY.JPG',
+    'day0/ORPHAN.JPG',
+  ]);
+  assert.deepEqual(writtenVersions, {
+    [nfcPath]: '2026-12-23T04:00:00.000Z',
+    'day1/STAY.JPG': '2026-12-23T04:01:00.000Z',
+    'day0/ORPHAN.JPG': '2026-12-23T04:03:00.000Z',
+  });
+
+  // While writing, user edits STAY.JPG again; only unchanged paths can be cleared.
+  const modifiedDuringWrite = makeRecord({
+    photos: {
+      ...fullRecord.photos,
+      'day1/STAY.JPG': makePhotoEntry({
+        rating: 5,
+        note: 'updated mid-write',
+        updatedAt: '2026-12-23T04:05:00.000Z',
+      }),
+    },
+    orphans: fullRecord.orphans,
+  });
+
+  const confirmed = selectConfirmedPendingPaths(
+    writtenVersions,
+    modifiedDuringWrite,
+  );
+  assert.deepEqual(confirmed, ['day0/ORPHAN.JPG', nfcPath]);
 });
 
 // ============================================================================

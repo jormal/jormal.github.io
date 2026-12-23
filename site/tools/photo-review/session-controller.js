@@ -1,41 +1,43 @@
-import { computeProvisionalAlbumKey } from './core/keys.js';
 import {
-  UNEXPORTED_WARNING_THRESHOLD,
+  computeProvisionalAlbumKey,
+  normalizeRelativePath,
+} from './core/keys.js';
+import {
   countChangesSince,
   mergeRecords,
   reconcileRecords,
 } from './core/merge.js';
-import {
-  createEmptyRecord,
-  isValidRating,
-  validateRecord,
-} from './core/schema.js';
+import { isValidRating } from './core/schema.js';
 import {
   applyPhotoUpdate,
   countRatedEntries,
-  countStoredEntries,
   findFirstUnratedIndex,
   getLatestTimestamp,
+  pickPendingRecord,
   prepareExportRecord,
-  resolveAlbumIdentification,
   resolveInitialPhotoIndex,
+  selectConfirmedPendingPaths,
 } from './core/session.js';
-import { READ_ONLY_REASONS, resolveSaveStatus } from './core/status.js';
 import {
-  acquireSessionLock,
-  exportRecordToFile,
-  importRecordFromFile,
-  readSidecarFromEntries,
-  withProvisionalLock,
-} from './io/sidecar.js';
+  READ_ONLY_REASONS,
+  SAVE_STATUSES,
+  resolveSaveStatus,
+} from './core/status.js';
+import { requestDirectoryPermission } from './io/directory.js';
+import { exportRecordToFile, importRecordFromFile } from './io/sidecar.js';
+import { putAlbum, requestStoragePersistence } from './io/store.js';
 import {
-  getAlbum,
-  getAllAlbums,
-  getProvisionalAlbumId,
-  putAlbum,
-  putProvisionalAlbumId,
-  requestStoragePersistence,
-} from './io/store.js';
+  buildOpenedSessionFields,
+  collectChangedPaths,
+  computeLastSavedAt,
+  finalizeAlbumAndAcquireLock,
+  identifyAlbumCandidate,
+  loadAndReconcileRecord,
+  readEffectiveSidecar,
+  resolveInitialSyncOptions,
+  toPhotoList,
+} from './session-open.js';
+import { createSidecarWriter } from './sidecar-writer.js';
 
 function createNowIso() {
   return new Date().toISOString();
@@ -47,23 +49,26 @@ function createEmptySessionState() {
     albumId: null,
     rootName: '',
     photoList: [],
+    photoCount: 0,
     record: null,
     futureRawText: null,
     readOnlyReason: null,
+    rootHandle: null,
+    canWriteSidecar: false,
+    pendingPaths: new Set(),
+    hasWriteError: false,
+    writeError: null,
+    isWritingToFolder: false,
+    lastFolderSavedAt: null,
     lastExportedAt: null,
     sidecarSavedAt: null,
     lastPath: null,
+    lastOpenedAt: null,
     seenSidecar: false,
     lastSavedAt: null,
     unexportedWarningShown: false,
+    initialSync: null,
   };
-}
-
-function toPhotoList(photos) {
-  return photos.map((photo) => ({
-    relPath: photo.relPath,
-    size: photo.size,
-  }));
 }
 
 function getSortedOrphanPaths(record) {
@@ -75,316 +80,233 @@ function getSortedOrphanPaths(record) {
   );
 }
 
-function computeLastSavedAt(record, storedUpdatedAt) {
-  const entryTimes = [];
-  if (record?.photos && typeof record.photos === 'object') {
-    for (const entry of Object.values(record.photos)) {
-      if (entry && typeof entry.updatedAt === 'string') {
-        entryTimes.push(entry.updatedAt);
-      }
-    }
-  }
-  if (record?.orphans && typeof record.orphans === 'object') {
-    for (const entry of Object.values(record.orphans)) {
-      if (entry && typeof entry.updatedAt === 'string') {
-        entryTimes.push(entry.updatedAt);
-      }
-    }
-  }
-  if (entryTimes.length === 0) return null;
-  return getLatestTimestamp(...entryTimes, storedUpdatedAt);
-}
-
-function summarizeTwoSourceMerge(counts) {
-  if (!counts || (counts.fromRemote === 0 && counts.fromLocal === 0)) {
-    return null;
-  }
-  return {
-    folderCount: counts.fromRemote,
-    browserCount: counts.fromLocal,
-  };
-}
-
-async function readEffectiveSidecar(entries, askUnreadableSidecar, isStale) {
-  const sidecarResult = await readSidecarFromEntries(entries);
-  if (isStale()) return { cancelled: true };
-
-  if (sidecarResult.status !== 'unreadable') {
-    return { cancelled: false, sidecar: sidecarResult };
-  }
-
-  const choice = await askUnreadableSidecar({
-    message: sidecarResult.message,
-  });
-  if (isStale() || choice !== 'confirm') {
-    return { cancelled: true };
-  }
-  return { cancelled: false, sidecar: { status: 'missing' } };
-}
-
-async function identifyAlbumCandidate({
-  sidecarRecord,
-  provisionalKey,
-  currentPhotoList,
-  askAlbumCandidate,
-  isStale,
-}) {
-  if (sidecarRecord) {
-    return {
-      cancelled: false,
-      preSelectedAlbumId: sidecarRecord.albumId,
-      storageError: false,
-    };
-  }
-
-  let storageError = false;
-  let mappedAlbumId = null;
-  let storedAlbums = [];
-  try {
-    mappedAlbumId = await getProvisionalAlbumId(provisionalKey);
-    if (!mappedAlbumId) {
-      storedAlbums = await getAllAlbums();
-    }
-  } catch {
-    storageError = true;
-  }
-
-  if (isStale()) return { cancelled: true };
-
-  const identification = resolveAlbumIdentification({
-    sidecarRecord: null,
-    provisionalAlbumId: mappedAlbumId,
-    scannedPhotos: currentPhotoList,
-    storedAlbums,
-  });
-
-  if (identification.decision === 'resolved') {
-    return {
-      cancelled: false,
-      preSelectedAlbumId: identification.albumId,
-      storageError,
-    };
-  }
-
-  // Ask candidate confirmation before taking the provisional lock so dialogs never block another tab.
-  let preSelectedAlbumId = null;
-  if (identification.decision === 'confirm-candidate' && identification.album) {
-    const candidateChoice = await askAlbumCandidate({
-      folderName: identification.album.record?.rootName || '이전 앨범',
-      matchedCount: identification.match.matchedCount,
-    });
-    if (isStale()) return { cancelled: true };
-    if (candidateChoice === 'confirm') {
-      preSelectedAlbumId = identification.album.albumId;
-    }
-  }
-
-  return { cancelled: false, preSelectedAlbumId, storageError };
-}
-
-async function finalizeAlbumAndAcquireLock({
-  provisionalKey,
-  sidecarRecord,
-  preSelectedAlbumId,
-  nowIso,
-  storageError: initialStorageError,
-}) {
-  let storageError = initialStorageError;
-
-  const { finalAlbumId, acquiredLock } = await withProvisionalLock(
-    provisionalKey,
-    async () => {
-      let recheckedAlbumId = null;
-      if (!storageError) {
-        try {
-          recheckedAlbumId = await getProvisionalAlbumId(provisionalKey);
-        } catch {
-          storageError = true;
-        }
-      }
-
-      const albumId =
-        sidecarRecord?.albumId ??
-        recheckedAlbumId ??
-        preSelectedAlbumId ??
-        crypto.randomUUID();
-
-      const sessionLock = await acquireSessionLock(albumId);
-
-      if (
-        sessionLock.acquired &&
-        !storageError &&
-        recheckedAlbumId !== albumId
-      ) {
-        try {
-          await putProvisionalAlbumId(provisionalKey, albumId, nowIso);
-        } catch {
-          storageError = true;
-        }
-      }
-
-      return { finalAlbumId: albumId, acquiredLock: sessionLock };
-    },
-  );
-
-  return { albumId: finalAlbumId, sessionLock: acquiredLock, storageError };
-}
-
-async function loadAndReconcileRecord({
-  albumId,
-  rootName,
-  photos,
-  sidecarRecord,
-  readOnlyReason,
-  nowIso,
-  storageError: initialStorageError,
-  askRestoreBrowser,
-  isStale,
-}) {
-  let storageError = initialStorageError;
-  let storedAlbum = null;
-
-  if (!storageError) {
-    try {
-      storedAlbum = await getAlbum(albumId);
-    } catch {
-      storageError = true;
-    }
-  }
-  if (isStale()) return { cancelled: true };
-
-  const storedRecordValid =
-    storedAlbum?.record && validateRecord(storedAlbum.record).valid
-      ? storedAlbum.record
-      : null;
-
-  let workingRecord = null;
-  let mergeSummary = null;
-  let seenSidecar = Boolean(storedAlbum?.seenSidecar);
-  let lastExportedAt = storedAlbum?.lastExportedAt ?? null;
-  let browserLastPath = storedAlbum?.lastPath ?? null;
-
-  if (sidecarRecord && storedRecordValid) {
-    const localPrepared = {
-      ...storedRecordValid,
-      albumId,
-      rootName,
-    };
-    const merged = mergeRecords(localPrepared, sidecarRecord);
-    workingRecord = merged.record;
-    mergeSummary = summarizeTwoSourceMerge(merged.counts);
-    seenSidecar = true;
-  } else if (sidecarRecord) {
-    workingRecord = {
-      ...sidecarRecord,
-      rootName,
-    };
-    seenSidecar = true;
-  } else if (storedRecordValid) {
-    const storedEntryCount = countStoredEntries(storedRecordValid);
-    if (storedAlbum.seenSidecar && storedEntryCount > 0 && !readOnlyReason) {
-      const restoreChoice = await askRestoreBrowser({
-        count: storedEntryCount,
-      });
-      if (isStale() || restoreChoice === 'dismiss') {
-        return { cancelled: true };
-      }
-      if (restoreChoice === 'confirm') {
-        workingRecord = {
-          ...storedRecordValid,
-          rootName,
-        };
-        seenSidecar = true;
-      } else {
-        workingRecord = createEmptyRecord({
-          albumId,
-          rootName,
-          savedAt: nowIso,
-        });
-        seenSidecar = false;
-        lastExportedAt = null;
-        browserLastPath = null;
-      }
-    } else {
-      workingRecord = {
-        ...storedRecordValid,
-        rootName,
-      };
-    }
-  } else {
-    workingRecord = createEmptyRecord({
-      albumId,
-      rootName,
-      savedAt: nowIso,
-    });
-    seenSidecar = false;
-  }
-
-  const reconciled = reconcileRecords(workingRecord, photos);
-
-  return {
-    cancelled: false,
-    record: reconciled.record,
-    mergeSummary,
-    reconnectedCount: reconciled.reconnected.length,
-    seenSidecar,
-    lastExportedAt,
-    browserLastPath,
-    storedUpdatedAt: storedAlbum?.updatedAt,
-    storageError,
-  };
-}
-
-export function createSessionController({ onStorageError } = {}) {
+export function createSessionController({
+  onStorageError,
+  onStatusChange,
+  onWriteError,
+  onSidecarCreated,
+  onSidecarFileSynced,
+  onRecordUpdated,
+} = {}) {
   let state = createEmptySessionState();
+  let activeWriter = null;
   let releaseSessionLock = () => {};
   let persistChain = Promise.resolve();
+  let closeChain = Promise.resolve();
   let sessionToken = 0;
 
-  const activateSession = (nextFields) => {
-    state = {
-      ...createEmptySessionState(),
-      ...nextFields,
-      active: true,
-    };
-  };
-
-  const getUnexportedCount = () => {
-    if (!state.record || state.readOnlyReason) return 0;
-    const baseline = getLatestTimestamp(
-      state.lastExportedAt,
-      state.sidecarSavedAt,
+  const canWriteFolderSession = (targetState = state, writer = activeWriter) =>
+    Boolean(
+      targetState.active &&
+      !targetState.readOnlyReason &&
+      targetState.rootHandle &&
+      targetState.canWriteSidecar &&
+      writer,
     );
-    return countChangesSince(state.record, baseline);
+
+  const getUnexportedCount = (targetState = state) => {
+    if (!targetState.record || targetState.readOnlyReason) return 0;
+    const baseline = getLatestTimestamp(
+      targetState.lastExportedAt,
+      targetState.sidecarSavedAt,
+    );
+    return countChangesSince(targetState.record, baseline);
   };
 
-  const getStatusInfo = () =>
+  const getStatusInfo = (targetState = state) =>
     resolveSaveStatus({
-      readOnlyReason: state.readOnlyReason,
-      unexportedCount: getUnexportedCount(),
+      readOnlyReason: targetState.readOnlyReason,
+      hasDirectoryHandle: Boolean(targetState.rootHandle),
+      hasWritePermission: targetState.canWriteSidecar,
+      hasWriteError: targetState.hasWriteError,
+      isWriting:
+        targetState.isWritingToFolder || Boolean(targetState.initialSync),
+      pendingCount: targetState.pendingPaths.size,
+      unexportedCount: getUnexportedCount(targetState),
     });
 
-  const getStatusDetails = () => ({
-    lastSavedAt: state.lastSavedAt,
-    lastExportedAt: state.lastExportedAt,
-    orphanPaths: getSortedOrphanPaths(state.record),
+  const getStatusDetails = (targetState = state) => ({
+    hasDirectoryHandle: Boolean(targetState.rootHandle),
+    lastSavedAt: targetState.lastSavedAt,
+    lastFolderSavedAt: targetState.lastFolderSavedAt,
+    lastExportedAt: targetState.lastExportedAt,
+    orphanPaths: getSortedOrphanPaths(targetState.record),
+    writeError: targetState.writeError,
   });
 
-  const getStatusSnapshot = () => ({
-    statusInfo: getStatusInfo(),
-    details: getStatusDetails(),
+  const getStatusSnapshot = (targetState = state) => ({
+    statusInfo: getStatusInfo(targetState),
+    details: getStatusDetails(targetState),
   });
+
+  const emitStatusIfCurrent = (targetState) => {
+    if (targetState === state && state.active) {
+      onStatusChange?.(getStatusSnapshot(targetState));
+    }
+  };
 
   const checkCrossedWarningThreshold = (statusSnapshot) => {
     if (
       state.readOnlyReason ||
       state.unexportedWarningShown ||
-      statusSnapshot.statusInfo.unexportedCount <= UNEXPORTED_WARNING_THRESHOLD
+      statusSnapshot.statusInfo.status !== SAVE_STATUSES.SAVED_IN_BROWSER ||
+      !statusSnapshot.statusInfo.isWarning
     ) {
       return false;
     }
     state.unexportedWarningShown = true;
     return true;
+  };
+
+  const buildAlbumSnapshot = (targetState) => {
+    const hasHandle = Boolean(targetState.rootHandle);
+    // D12: handle sessions keep only unwritten changes in IndexedDB; browser-only sessions keep full records.
+    const recordToStore = hasHandle
+      ? pickPendingRecord(targetState.record, targetState.pendingPaths)
+      : targetState.record;
+
+    return {
+      albumId: targetState.albumId,
+      storageMode: hasHandle ? 'pending' : 'full',
+      record: recordToStore,
+      photoList: targetState.photoList,
+      folderName: targetState.rootName,
+      photoCount: targetState.photoCount,
+      ratedCount: countRatedEntries(targetState.record),
+      lastOpenedAt: targetState.lastOpenedAt,
+      directoryHandle: targetState.rootHandle,
+      lastExportedAt: targetState.lastExportedAt,
+      lastPath: targetState.lastPath,
+      seenSidecar: targetState.seenSidecar,
+      updatedAt: createNowIso(),
+    };
+  };
+
+  const enqueuePersistFor = (targetState) => {
+    if (
+      !targetState.active ||
+      targetState.readOnlyReason ||
+      !targetState.albumId ||
+      !targetState.record
+    ) {
+      return Promise.resolve(true);
+    }
+
+    const snapshot = buildAlbumSnapshot(targetState);
+
+    // Always finish writing the captured snapshot even if the session closes before this turn runs.
+    const nextPersist = persistChain
+      .catch(() => {})
+      .then(async () => {
+        await putAlbum(snapshot);
+        return true;
+      })
+      .catch((error) => {
+        if (targetState === state && state.active) {
+          onStorageError?.(error);
+        }
+        return false;
+      });
+
+    persistChain = nextPersist;
+    return nextPersist;
+  };
+
+  const createWriterForSession = (sessionState) => {
+    if (!sessionState.rootHandle || sessionState.readOnlyReason) {
+      return null;
+    }
+
+    const writer = createSidecarWriter({
+      getWriteContext: () => ({
+        canWrite: canWriteFolderSession(sessionState, writer),
+        rootHandle: sessionState.rootHandle,
+        record: sessionState.record,
+        pendingPaths: sessionState.pendingPaths,
+        currentPath: sessionState.lastPath,
+      }),
+      onWritingStateChange: (isWriting) => {
+        sessionState.isWritingToFolder = isWriting;
+        emitStatusIfCurrent(sessionState);
+      },
+      onWriteCommitted: async ({
+        payloadRecord,
+        writtenVersions,
+        writeNowIso,
+        createdNewFile,
+        hadRemoteChanges,
+        fileInfo,
+      }) => {
+        const merged = mergeRecords(sessionState.record, payloadRecord);
+        sessionState.record = merged.record;
+
+        const confirmedPaths = selectConfirmedPendingPaths(
+          writtenVersions,
+          sessionState.record,
+        );
+        for (const relPath of confirmedPaths) {
+          sessionState.pendingPaths.delete(relPath);
+        }
+
+        const wasUnseenSidecar = !sessionState.seenSidecar;
+        sessionState.seenSidecar = true;
+        sessionState.lastFolderSavedAt = writeNowIso;
+        sessionState.sidecarSavedAt = writeNowIso;
+        sessionState.hasWriteError = false;
+        sessionState.writeError = null;
+
+        await enqueuePersistFor(sessionState);
+
+        if (sessionState !== state || !state.active) {
+          return;
+        }
+
+        if (fileInfo) {
+          onSidecarFileSynced?.(fileInfo);
+        }
+
+        if (
+          hadRemoteChanges ||
+          merged.counts.fromRemote > 0 ||
+          merged.orphanCounts.fromRemote > 0
+        ) {
+          onRecordUpdated?.();
+        }
+
+        if (createdNewFile && wasUnseenSidecar) {
+          onSidecarCreated?.({
+            statusSnapshot: getStatusSnapshot(sessionState),
+          });
+        }
+      },
+      onPermissionDenied: () => {
+        sessionState.canWriteSidecar = false;
+        sessionState.hasWriteError = false;
+        sessionState.writeError = null;
+        emitStatusIfCurrent(sessionState);
+      },
+      onWriteError: ({ code, detail }) => {
+        sessionState.hasWriteError = true;
+        sessionState.writeError = { code, detail };
+        if (sessionState === state && state.active) {
+          const statusSnapshot = getStatusSnapshot(sessionState);
+          onStatusChange?.(statusSnapshot);
+          onWriteError?.({ code, detail, statusSnapshot });
+        }
+      },
+    });
+
+    return writer;
+  };
+
+  const activateSession = (nextFields) => {
+    const nextState = {
+      ...createEmptySessionState(),
+      ...nextFields,
+      active: true,
+    };
+    state = nextState;
+    activeWriter = createWriterForSession(nextState);
   };
 
   const buildOpenResult = ({
@@ -394,6 +316,7 @@ export function createSessionController({ onStorageError } = {}) {
     mergeSummary = null,
     reconnectedCount = 0,
     storageError = false,
+    backupEntry = null,
   }) => {
     const statusSnapshot = getStatusSnapshot();
     const crossedWarningOnOpen = checkCrossedWarningThreshold(statusSnapshot);
@@ -410,61 +333,77 @@ export function createSessionController({ onStorageError } = {}) {
       readOnlyReason: state.readOnlyReason,
       storageError,
       crossedWarningOnOpen,
+      backupEntry,
       statusSnapshot,
     };
   };
 
   const closeSession = () => {
     sessionToken += 1;
+    const closingState = state;
+    const writer = activeWriter;
     const release = releaseSessionLock;
+
+    activeWriter = null;
     releaseSessionLock = () => {};
     state = createEmptySessionState();
 
-    // Release the lock only after queued writes finish so a newly opened tab cannot read stale data.
-    persistChain = persistChain
-      .catch(() => {})
-      .then(() => {
-        release();
-      });
+    const shouldFlush =
+      canWriteFolderSession(closingState, writer) &&
+      !closingState.hasWriteError &&
+      (closingState.pendingPaths.size > 0 || writer.isWriting());
+
+    // Flush unwritten folder changes and pending IndexedDB writes before releasing the lock.
+    const closeWork = (async () => {
+      if (shouldFlush) {
+        try {
+          await writer.flushNow({ fastClose: true });
+        } catch {
+          // Unwritten changes stay in IndexedDB for the next open.
+        }
+      }
+      writer?.dispose();
+      await persistChain.catch(() => {});
+      release();
+    })();
+
+    closeChain = closeChain.catch(() => {}).then(() => closeWork);
+    return closeChain;
   };
 
-  const enqueuePersist = () => {
-    if (
-      !state.active ||
-      state.readOnlyReason ||
-      !state.albumId ||
-      !state.record
-    ) {
-      return Promise.resolve(true);
-    }
+  const activateFutureVersionSession = ({
+    futureSidecar,
+    scanResult,
+    photos,
+    currentPhotoList,
+    nowIso,
+  }) => {
+    const futureRecord = futureSidecar.record;
+    const initialPos = resolveInitialPhotoIndex(photos, {
+      browserLastPath: null,
+      recordLastPath: futureRecord?.session?.lastPath ?? null,
+    });
 
-    const token = sessionToken;
-    const snapshot = {
-      albumId: state.albumId,
-      record: state.record,
-      photoList: state.photoList,
-      lastExportedAt: state.lastExportedAt,
-      lastPath: state.lastPath,
-      seenSidecar: state.seenSidecar,
-      updatedAt: createNowIso(),
-    };
+    activateSession({
+      albumId: futureRecord.albumId ?? null,
+      rootName: scanResult.rootName,
+      photoList: currentPhotoList,
+      photoCount: photos.length,
+      record: futureRecord,
+      futureRawText: futureSidecar.rawText ?? null,
+      readOnlyReason: READ_ONLY_REASONS.FUTURE_VERSION,
+      rootHandle: scanResult.rootHandle ?? null,
+      canWriteSidecar: false,
+      lastFolderSavedAt: futureRecord.savedAt ?? null,
+      sidecarSavedAt: futureRecord.savedAt ?? null,
+      lastPath: initialPos.matchedPath,
+      lastOpenedAt: nowIso,
+      seenSidecar: true,
+      lastSavedAt: computeLastSavedAt(futureRecord, futureRecord.savedAt),
+    });
 
-    // Always finish writing the captured snapshot even if the session closes before this turn runs.
-    const nextPersist = persistChain
-      .catch(() => {})
-      .then(async () => {
-        await putAlbum(snapshot);
-        return true;
-      })
-      .catch((error) => {
-        if (token === sessionToken) {
-          onStorageError?.(error);
-        }
-        return false;
-      });
-
-    persistChain = nextPersist;
-    return nextPersist;
+    void requestStoragePersistence();
+    return buildOpenResult({ photos, record: futureRecord, initialPos });
   };
 
   const openFolder = async (
@@ -472,46 +411,37 @@ export function createSessionController({ onStorageError } = {}) {
     photos,
     { askUnreadableSidecar, askAlbumCandidate, askRestoreBrowser },
   ) => {
-    closeSession();
+    await closeSession();
     const myToken = sessionToken;
     const isStale = () => myToken !== sessionToken;
-
-    await persistChain;
     if (isStale()) return { cancelled: true };
 
     const currentPhotoList = toPhotoList(photos);
     const nowIso = createNowIso();
+    const rootHandle = scanResult.rootHandle ?? null;
+    let canWriteSidecar = Boolean(rootHandle && scanResult.canWriteSidecar);
 
     const sidecarStep = await readEffectiveSidecar(
-      scanResult.entries,
+      scanResult,
       askUnreadableSidecar,
       isStale,
     );
-    if (sidecarStep.cancelled) return { cancelled: true };
+    if (sidecarStep.cancelled) {
+      return {
+        cancelled: true,
+        backupError: sidecarStep.backupError ?? null,
+      };
+    }
 
     // Future schema versions open immediately as read-only without touching IndexedDB.
     if (sidecarStep.sidecar.status === 'future-version') {
-      const futureRecord = sidecarStep.sidecar.record;
-      const initialPos = resolveInitialPhotoIndex(photos, {
-        browserLastPath: null,
-        recordLastPath: futureRecord?.session?.lastPath ?? null,
+      return activateFutureVersionSession({
+        futureSidecar: sidecarStep.sidecar,
+        scanResult,
+        photos,
+        currentPhotoList,
+        nowIso,
       });
-
-      activateSession({
-        albumId: futureRecord.albumId ?? null,
-        rootName: scanResult.rootName,
-        photoList: currentPhotoList,
-        record: futureRecord,
-        futureRawText: sidecarStep.sidecar.rawText ?? null,
-        readOnlyReason: READ_ONLY_REASONS.FUTURE_VERSION,
-        sidecarSavedAt: futureRecord.savedAt ?? null,
-        lastPath: initialPos.matchedPath,
-        seenSidecar: true,
-        lastSavedAt: computeLastSavedAt(futureRecord, futureRecord.savedAt),
-      });
-
-      void requestStoragePersistence();
-      return buildOpenResult({ photos, record: futureRecord, initialPos });
     }
 
     const provisionalKey = await computeProvisionalAlbumKey(
@@ -520,11 +450,11 @@ export function createSessionController({ onStorageError } = {}) {
     );
     if (isStale()) return { cancelled: true };
 
-    const sidecarRecord =
+    const initialSidecarRecord =
       sidecarStep.sidecar.status === 'ok' ? sidecarStep.sidecar.record : null;
 
     const identificationStep = await identifyAlbumCandidate({
-      sidecarRecord,
+      sidecarRecord: initialSidecarRecord,
       provisionalKey,
       currentPhotoList,
       askAlbumCandidate,
@@ -534,14 +464,30 @@ export function createSessionController({ onStorageError } = {}) {
 
     const lockStep = await finalizeAlbumAndAcquireLock({
       provisionalKey,
-      sidecarRecord,
+      rootHandle,
+      sidecarRecord: initialSidecarRecord,
+      replacedUnreadable: sidecarStep.replacedUnreadable,
       preSelectedAlbumId: identificationStep.preSelectedAlbumId,
       nowIso,
       storageError: identificationStep.storageError,
     });
     if (isStale()) {
-      lockStep.sessionLock.release();
+      lockStep.sessionLock?.release();
       return { cancelled: true };
+    }
+
+    if (lockStep.futureSidecar) {
+      return activateFutureVersionSession({
+        futureSidecar: lockStep.futureSidecar,
+        scanResult,
+        photos,
+        currentPhotoList,
+        nowIso,
+      });
+    }
+
+    if (lockStep.permissionLost) {
+      canWriteSidecar = false;
     }
 
     releaseSessionLock = lockStep.sessionLock.release;
@@ -553,8 +499,9 @@ export function createSessionController({ onStorageError } = {}) {
       albumId: lockStep.albumId,
       rootName: scanResult.rootName,
       photos,
-      sidecarRecord,
+      sidecarRecord: lockStep.sidecarRecord,
       readOnlyReason: nextReadOnlyReason,
+      hasDirectoryHandle: Boolean(rootHandle),
       nowIso,
       storageError: lockStep.storageError,
       askRestoreBrowser,
@@ -562,7 +509,7 @@ export function createSessionController({ onStorageError } = {}) {
     });
     if (recordStep.cancelled) {
       if (!isStale()) {
-        closeSession();
+        await closeSession();
       }
       return { cancelled: true };
     }
@@ -571,40 +518,45 @@ export function createSessionController({ onStorageError } = {}) {
       browserLastPath: recordStep.browserLastPath,
       recordLastPath: recordStep.record.session?.lastPath ?? null,
     });
+    const initialSync = resolveInitialSyncOptions({
+      rootHandle,
+      canWriteSidecar,
+      readOnlyReason: nextReadOnlyReason,
+      sidecarRecord: lockStep.sidecarRecord,
+      pendingPaths: recordStep.pendingPaths,
+      replacedUnreadable: sidecarStep.replacedUnreadable,
+    });
+    const nextSessionFields = buildOpenedSessionFields({
+      albumId: lockStep.albumId,
+      rootName: scanResult.rootName,
+      photoList: currentPhotoList,
+      photoCount: photos.length,
+      rootHandle,
+      canWriteSidecar,
+      readOnlyReason: nextReadOnlyReason,
+      sidecarRecord: lockStep.sidecarRecord,
+      recordStep,
+      initialPos,
+      nowIso,
+      initialSync,
+    });
 
     let storageError = recordStep.storageError;
     if (!nextReadOnlyReason && !storageError) {
       try {
-        await putAlbum({
-          albumId: lockStep.albumId,
-          record: recordStep.record,
-          photoList: currentPhotoList,
-          lastExportedAt: recordStep.lastExportedAt,
-          lastPath: initialPos.matchedPath,
-          seenSidecar: recordStep.seenSidecar,
-          updatedAt: nowIso,
-        });
+        await putAlbum(
+          buildAlbumSnapshot({
+            ...createEmptySessionState(),
+            ...nextSessionFields,
+          }),
+        );
       } catch {
         storageError = true;
       }
       if (isStale()) return { cancelled: true };
     }
 
-    activateSession({
-      albumId: lockStep.albumId,
-      rootName: scanResult.rootName,
-      photoList: currentPhotoList,
-      record: recordStep.record,
-      readOnlyReason: nextReadOnlyReason,
-      lastExportedAt: recordStep.lastExportedAt,
-      sidecarSavedAt: sidecarRecord?.savedAt ?? null,
-      lastPath: initialPos.matchedPath,
-      seenSidecar: recordStep.seenSidecar,
-      lastSavedAt: computeLastSavedAt(
-        recordStep.record,
-        recordStep.storedUpdatedAt,
-      ),
-    });
+    activateSession(nextSessionFields);
 
     void requestStoragePersistence();
     return buildOpenResult({
@@ -614,7 +566,15 @@ export function createSessionController({ onStorageError } = {}) {
       mergeSummary: recordStep.mergeSummary,
       reconnectedCount: recordStep.reconnectedCount,
       storageError,
+      backupEntry: sidecarStep.backupEntry,
     });
+  };
+
+  const startInitialSync = () => {
+    if (!state.active || !state.initialSync || !activeWriter) return;
+    const syncOptions = state.initialSync;
+    state.initialSync = null;
+    void activeWriter.flushNow(syncOptions);
   };
 
   const getPhotoReview = (relPath) => {
@@ -661,7 +621,15 @@ export function createSessionController({ onStorageError } = {}) {
     state.record = result.record;
     state.lastSavedAt = nowIso;
 
-    void enqueuePersist();
+    if (state.rootHandle) {
+      state.pendingPaths.add(normalizeRelativePath(photo.relPath));
+    }
+
+    void enqueuePersistFor(state);
+
+    if (canWriteFolderSession() && !state.hasWriteError) {
+      activeWriter.scheduleWrite();
+    }
 
     const statusSnapshot = getStatusSnapshot();
     const crossedWarningThreshold =
@@ -687,8 +655,9 @@ export function createSessionController({ onStorageError } = {}) {
     ) {
       return;
     }
+    // D25: navigation updates only browser state and never triggers a folder write.
     state.lastPath = relPath;
-    void enqueuePersist();
+    void enqueuePersistFor(state);
   };
 
   const exportCurrentRecord = (currentPath) => {
@@ -704,7 +673,7 @@ export function createSessionController({ onStorageError } = {}) {
 
     if (!state.readOnlyReason) {
       state.lastExportedAt = nowIso;
-      void enqueuePersist();
+      void enqueuePersistFor(state);
     }
 
     return {
@@ -731,12 +700,28 @@ export function createSessionController({ onStorageError } = {}) {
       };
     }
 
+    const previousRecord = state.record;
     const merged = mergeRecords(state.record, parsed.record);
     const reconciled = reconcileRecords(merged.record, photos);
     state.record = reconciled.record;
     state.lastSavedAt = computeLastSavedAt(state.record, createNowIso());
 
-    const persisted = await enqueuePersist();
+    if (state.rootHandle) {
+      for (const relPath of collectChangedPaths(previousRecord, state.record)) {
+        state.pendingPaths.add(relPath);
+      }
+    }
+
+    const persisted = await enqueuePersistFor(state);
+
+    if (
+      canWriteFolderSession() &&
+      !state.hasWriteError &&
+      state.pendingPaths.size > 0
+    ) {
+      void activeWriter.flushNow();
+    }
+
     const statusSnapshot = getStatusSnapshot();
     const crossedWarningThreshold =
       checkCrossedWarningThreshold(statusSnapshot);
@@ -752,8 +737,67 @@ export function createSessionController({ onStorageError } = {}) {
     };
   };
 
+  // Must be called directly inside a user click gesture so requestPermission succeeds.
+  const requestWritePermission = async () => {
+    if (!state.active || state.readOnlyReason || !state.rootHandle) {
+      return { granted: false, statusSnapshot: getStatusSnapshot() };
+    }
+
+    const targetState = state;
+    let permission = 'denied';
+    try {
+      permission = await requestDirectoryPermission(
+        targetState.rootHandle,
+        'readwrite',
+      );
+    } catch {
+      permission = 'denied';
+    }
+
+    if (targetState !== state || !state.active) {
+      return { granted: false, statusSnapshot: getStatusSnapshot() };
+    }
+
+    if (permission !== 'granted') {
+      const statusSnapshot = getStatusSnapshot();
+      onStatusChange?.(statusSnapshot);
+      return { granted: false, statusSnapshot };
+    }
+
+    state.canWriteSidecar = true;
+    state.hasWriteError = false;
+    state.writeError = null;
+
+    if (activeWriter && (state.pendingPaths.size > 0 || !state.seenSidecar)) {
+      void activeWriter.flushNow({ forceWrite: !state.seenSidecar });
+    }
+
+    const statusSnapshot = getStatusSnapshot();
+    onStatusChange?.(statusSnapshot);
+    return { granted: true, statusSnapshot };
+  };
+
+  const retryFolderWrite = () => {
+    if (!canWriteFolderSession()) {
+      return;
+    }
+
+    state.hasWriteError = false;
+    state.writeError = null;
+    onStatusChange?.(getStatusSnapshot());
+    void activeWriter.flushNow({ forceWrite: !state.seenSidecar });
+  };
+
+  const flushOnHidden = () => {
+    if (!canWriteFolderSession() || state.pendingPaths.size === 0) {
+      return;
+    }
+    void activeWriter.flushNow();
+  };
+
   return {
     openFolder,
+    startInitialSync,
     closeSession,
     getPhotoReview,
     updateRating,
@@ -761,6 +805,9 @@ export function createSessionController({ onStorageError } = {}) {
     updateLastPath,
     exportCurrentRecord,
     importRecordFile,
+    requestWritePermission,
+    retryFolderWrite,
+    flushOnHidden,
     getStatusSnapshot,
     hasActiveSession: () => state.active,
     isReadOnly: () => Boolean(state.readOnlyReason),

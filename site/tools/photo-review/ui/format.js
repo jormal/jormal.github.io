@@ -25,12 +25,20 @@ const dateTimeFormatter = new Intl.DateTimeFormat(LOCALE, {
   hour12: false,
 });
 
-export function formatNumber(value, options) {
-  return value.toLocaleString(LOCALE, options);
-}
+const timeHourMinuteFormatter = new Intl.DateTimeFormat(LOCALE, {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
-export function formatDateTime(value, fallback = '—') {
-  if (value === null || value === undefined || value === '') return fallback;
+const dateOnlyFormatter = new Intl.DateTimeFormat(LOCALE, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function toValidDate(value) {
+  if (value === null || value === undefined || value === '') return null;
   const date =
     typeof value === 'number'
       ? Number.isFinite(value) && value > 0
@@ -41,8 +49,27 @@ export function formatDateTime(value, fallback = '—') {
         : value instanceof Date
           ? value
           : null;
-  if (!date || Number.isNaN(date.getTime())) return fallback;
-  return dateTimeFormatter.format(date);
+  if (!date || Number.isNaN(date.getTime())) return null;
+  return date;
+}
+
+export function formatNumber(value, options) {
+  return value.toLocaleString(LOCALE, options);
+}
+
+export function formatDateTime(value, fallback = '—') {
+  const date = toValidDate(value);
+  return date ? dateTimeFormatter.format(date) : fallback;
+}
+
+export function formatTimeHourMinute(value, fallback = '') {
+  const date = toValidDate(value);
+  return date ? timeHourMinuteFormatter.format(date) : fallback;
+}
+
+export function formatDateOnly(value, fallback = '—') {
+  const date = toValidDate(value);
+  return date ? dateOnlyFormatter.format(date) : fallback;
 }
 
 export function formatByteSize(bytes) {

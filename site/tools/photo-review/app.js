@@ -7,35 +7,45 @@ import {
   sortPhotos,
 } from './core/filter.js';
 import { VIEWS } from './core/keymap.js';
+import { SIDECAR_FILENAME } from './core/schema.js';
 import { detectMissingCapabilities } from './io/capabilities.js';
 import {
+  canReopenDirectoryHandle,
   extractDropSource,
   isAbortError,
   pickDirectoryHandle,
   readDirectoryFileList,
+  requestReopenDirectoryPermission,
   scanDirectoryHandle,
   scanDropSource,
   supportsDirectoryPicker,
   supportsFileInputCancelEvent,
 } from './io/directory.js';
+import { getRecentFolders } from './io/store.js';
 import { createSessionController } from './session-controller.js';
 import { createFileTree } from './ui/file-tree.js';
 import { formatNumber } from './ui/format.js';
 import {
+  EXPORT_DONE_BANNER_MESSAGE,
+  RECENT_FOLDER_READ_DENIED_MESSAGE,
+  SIDECAR_CREATED_BANNER_MESSAGE,
+  STORAGE_ERROR_BANNER_MESSAGE,
+  UNEXPORTED_THRESHOLD_BANNER_MESSAGE,
+  buildBackupFailedLandingMessage,
   buildImportBannerMessage,
   buildResumeBannerMessage,
+  getFolderOpenErrorMessage,
   getReadOnlyBannerMessage,
+  getUnreadableSidecarDialogOptions,
+  getWriteErrorBannerMessage,
 } from './ui/messages.js';
 import { bindPanelResizer, createInfoPanel } from './ui/panel.js';
+import { createRecentFoldersUI } from './ui/recent-folders.js';
 import { bindShortcuts } from './ui/shortcuts.js';
 import { createStatusUI } from './ui/status.js';
 import { createViewer } from './ui/viewer.js';
 
 const RESUME_BANNER_DURATION_MS = 8000;
-
-function getErrorMessage(error, fallback) {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 function getFolderPath(relPath) {
   if (!relPath) return '';
@@ -73,6 +83,7 @@ function init() {
     popoverOrphansList: document.getElementById('popover-orphans-list'),
     importRecordBtn: document.getElementById('import-record-btn'),
     importRecordInput: document.getElementById('import-record-input'),
+    retryPermissionBtn: document.getElementById('retry-permission-btn'),
     exportRecordBtn: document.getElementById('export-record-btn'),
     changeFolderBtn: document.getElementById('change-folder-btn'),
     statusBanner: document.getElementById('status-banner'),
@@ -95,6 +106,8 @@ function init() {
     noticePicker: document.getElementById('notice-picker'),
     noticeWebkitdirectory: document.getElementById('notice-webkitdirectory'),
     landingError: document.getElementById('landing-error'),
+    recentFoldersSection: document.getElementById('recent-folders-section'),
+    recentFoldersList: document.getElementById('recent-folders-list'),
     loadingScreen: document.getElementById('loading-screen'),
     loadingCounted: document.getElementById('loading-counted'),
     loadingCounts: document.getElementById('loading-counts'),
@@ -195,6 +208,7 @@ function init() {
     popoverOrphansListEl: el.popoverOrphansList,
     importBtnEl: el.importRecordBtn,
     importInputEl: el.importRecordInput,
+    retryPermissionBtnEl: el.retryPermissionBtn,
     exportBtnEl: el.exportRecordBtn,
     bannerEl: el.statusBanner,
     bannerMessageEl: el.statusBannerMessage,
@@ -206,6 +220,9 @@ function init() {
     dialogDetailsEl: el.confirmDialogDetails,
     dialogConfirmBtnEl: el.confirmDialogConfirm,
     dialogCancelBtnEl: el.confirmDialogCancel,
+    onRetryPermission: () => {
+      void handleRetryPermission();
+    },
     onExport: () => handleExport(),
     onImportFile: (file) => void handleImportFile(file),
     onDialogClosed: () => {
@@ -215,18 +232,27 @@ function init() {
     },
   });
 
+  const recentFoldersUI = createRecentFoldersUI({
+    sectionEl: el.recentFoldersSection,
+    listEl: el.recentFoldersList,
+    onReopenHandle: (item) => {
+      void reopenRecentFolder(item);
+    },
+    onPickAgain: () => {
+      void triggerOpenFolderPicker();
+    },
+  });
+
   function showStorageErrorBanner() {
     statusUI.showBanner({
-      message:
-        '이 브라우저에 저장하지 못했습니다. 내보내기로 파일에 남겨 주세요.',
+      message: STORAGE_ERROR_BANNER_MESSAGE,
       tone: 'warning',
     });
   }
 
   function showUnexportedThresholdBanner() {
     statusUI.showBanner({
-      message:
-        '내보내지 않은 변경이 100건을 넘었습니다. 내보내기로 파일에 남겨 주세요.',
+      message: UNEXPORTED_THRESHOLD_BANNER_MESSAGE,
       tone: 'warning',
       actions: [
         {
@@ -237,11 +263,95 @@ function init() {
     });
   }
 
+  function showWriteErrorBanner(writeError) {
+    statusUI.showBanner({
+      message: getWriteErrorBannerMessage(writeError),
+      tone: 'error',
+      actions: [
+        {
+          label: '다시 시도',
+          onClick: () => session.retryFolderWrite(),
+        },
+        {
+          label: '내보내기',
+          onClick: () => handleExport(),
+        },
+      ],
+    });
+  }
+
+  function upsertSidecarEntry({ size, lastModified, getFile }) {
+    if (state.screen !== 'workspace') return;
+
+    const existing = state.entries.find(
+      (entry) => entry && entry.relPath === SIDECAR_FILENAME,
+    );
+    if (existing) {
+      existing.size = size;
+      existing.lastModified = lastModified;
+      existing.getFile = getFile;
+    } else {
+      state.entries.push({
+        relPath: SIDECAR_FILENAME,
+        name: SIDECAR_FILENAME,
+        size,
+        lastModified,
+        getFile,
+      });
+    }
+
+    const previousSelectedPath =
+      state.selectedTreeRow?.path ?? fileTree.getSelectedRow()?.path ?? null;
+    state.fileTree = buildFileTree(state.entries);
+    state.treeRows = flattenFileTree(state.fileTree, state.collapsedFolders);
+    fileTree.setRows(state.treeRows, previousSelectedPath);
+    state.selectedTreeRow = fileTree.getSelectedRow();
+
+    if (
+      state.view === VIEWS.FILES &&
+      state.selectedTreeRow?.relPath === SIDECAR_FILENAME
+    ) {
+      panel.showNonPhoto(state.selectedTreeRow.entry);
+    }
+  }
+
   const session = createSessionController({
     onStorageError: () => {
       if (state.screen === 'workspace') {
         showStorageErrorBanner();
       }
+    },
+    onStatusChange: (statusSnapshot) => {
+      if (state.screen === 'workspace') {
+        renderStatusSnapshot(statusSnapshot);
+      }
+    },
+    onWriteError: ({ code, detail, statusSnapshot }) => {
+      if (state.screen !== 'workspace') return;
+      renderStatusSnapshot(statusSnapshot);
+      showWriteErrorBanner({ code, detail });
+    },
+    onSidecarCreated: ({ statusSnapshot }) => {
+      if (state.screen !== 'workspace') return;
+      renderStatusSnapshot(statusSnapshot);
+      statusUI.showBanner({
+        message: SIDECAR_CREATED_BANNER_MESSAGE,
+      });
+    },
+    onSidecarFileSynced: (fileInfo) => {
+      upsertSidecarEntry(fileInfo);
+    },
+    onRecordUpdated: () => {
+      if (state.screen !== 'workspace') return;
+      const activePhoto = getActivePhoto();
+      if (activePhoto) {
+        panel.updatePhotoReview(
+          activePhoto.relPath,
+          session.getPhotoReview(activePhoto.relPath),
+          { readOnly: session.isReadOnly() },
+        );
+      }
+      renderStatusSnapshot(session.getStatusSnapshot());
     },
   });
 
@@ -705,8 +815,14 @@ function init() {
 
     renderStatusSnapshot(result.statusSnapshot);
     statusUI.showBanner({
-      message: '내려받은 photo-review.json을 사진 폴더 맨 위에 넣어 주세요.',
+      message: EXPORT_DONE_BANNER_MESSAGE,
     });
+  }
+
+  function handleRetryPermission() {
+    if (!session.hasActiveSession()) return;
+    panel.flushNote();
+    void session.requestWritePermission();
   }
 
   async function handleImportFile(file) {
@@ -757,14 +873,10 @@ function init() {
     });
 
     const openResult = await session.openFolder(result, photos, {
-      askUnreadableSidecar: ({ message }) =>
-        statusUI.openDialog({
-          title: '기록 파일을 읽을 수 없습니다',
-          message: '폴더의 photo-review.json을 읽을 수 없습니다.',
-          details: `${message} 새로 시작해도 폴더의 원본 파일은 그대로 둡니다.`,
-          confirmLabel: '새로 시작',
-          cancelLabel: '취소',
-        }),
+      askUnreadableSidecar: ({ message, canWriteSidecar }) =>
+        statusUI.openDialog(
+          getUnreadableSidecarDialogOptions({ message, canWriteSidecar }),
+        ),
       askAlbumCandidate: ({ folderName, matchedCount }) =>
         statusUI.openDialog({
           title: '이전 앨범 기록과 일치하는 사진이 있습니다',
@@ -787,17 +899,36 @@ function init() {
 
     if (token !== state.openToken) return;
     if (openResult.cancelled) {
-      returnToLanding();
+      if (
+        openResult.backupError !== null &&
+        openResult.backupError !== undefined
+      ) {
+        returnToLanding(
+          buildBackupFailedLandingMessage(openResult.backupError),
+        );
+      } else {
+        returnToLanding();
+      }
       return;
     }
 
+    const entries = [...result.entries];
+    if (
+      openResult.backupEntry &&
+      !entries.some(
+        (entry) => entry && entry.relPath === openResult.backupEntry.relPath,
+      )
+    ) {
+      entries.push(openResult.backupEntry);
+    }
+
     state.rootName = result.rootName;
-    state.entries = result.entries;
+    state.entries = entries;
     state.photos = photos;
     state.photoIndexByPath = new Map(
       state.photos.map((photo, index) => [photo.relPath, index]),
     );
-    state.fileTree = buildFileTree(result.entries);
+    state.fileTree = buildFileTree(state.entries);
     state.collapsedFolders = new Set();
     state.treeRows = flattenFileTree(state.fileTree, state.collapsedFolders);
     state.decodedResolutions.clear();
@@ -826,6 +957,43 @@ function init() {
     }
 
     showOpenResultBanner(openResult);
+    session.startInitialSync();
+  }
+
+  async function refreshRecentFolders() {
+    try {
+      const items = await getRecentFolders();
+      recentFoldersUI.render(
+        items.map((item) => ({
+          ...item,
+          canReopenByHandle: canReopenDirectoryHandle(item.directoryHandle),
+        })),
+      );
+    } catch {
+      recentFoldersUI.render([]);
+    }
+  }
+
+  async function reopenRecentFolder(item) {
+    showLandingError('');
+    const handle = item?.directoryHandle;
+    if (!handle) {
+      await triggerOpenFolderPicker();
+      return;
+    }
+
+    try {
+      const permission = await requestReopenDirectoryPermission(handle);
+      if (permission === 'denied') {
+        showLandingError(RECENT_FOLDER_READ_DENIED_MESSAGE);
+        return;
+      }
+
+      await runCountedScan((options) => scanDirectoryHandle(handle, options));
+    } catch (error) {
+      const reason = getFolderOpenErrorMessage(error);
+      showLandingError(`폴더를 열지 못했습니다: ${reason}`);
+    }
   }
 
   function returnToLanding(errorMessage = '') {
@@ -836,7 +1004,7 @@ function init() {
     }
 
     panel.flushNote();
-    session.closeSession();
+    const closePromise = session.closeSession();
     statusUI.reset();
     viewer.reset();
     fileTree.reset();
@@ -857,6 +1025,12 @@ function init() {
     setScreen('landing');
     showLandingError(errorMessage);
     el.openFolderBtn.focus({ preventScroll: true });
+
+    void closePromise.then(() => {
+      if (state.screen === 'landing') {
+        void refreshRecentFolders();
+      }
+    });
   }
 
   async function runCountedScan(scanFn) {
@@ -881,15 +1055,12 @@ function init() {
         returnToLanding();
         return;
       }
-      const reason = getErrorMessage(
-        error,
-        '폴더를 읽는 중 오류가 발생했습니다.',
-      );
+      const reason = getFolderOpenErrorMessage(error);
       returnToLanding(`폴더를 열지 못했습니다: ${reason}`);
     }
   }
 
-  el.openFolderBtn.addEventListener('click', async () => {
+  async function triggerOpenFolderPicker() {
     showLandingError('');
 
     if (useDirectoryPicker) {
@@ -900,7 +1071,10 @@ function init() {
           scanDirectoryHandle(picked.handle, options),
         );
       } catch (error) {
-        const reason = getErrorMessage(error, '폴더를 선택할 수 없습니다.');
+        const reason = getFolderOpenErrorMessage(
+          error,
+          '폴더를 선택할 수 없습니다.',
+        );
         showLandingError(`폴더를 열지 못했습니다: ${reason}`);
       }
       return;
@@ -913,6 +1087,10 @@ function init() {
       showIndeterminateLoading();
     }
     el.folderInput.click();
+  }
+
+  el.openFolderBtn.addEventListener('click', () => {
+    void triggerOpenFolderPicker();
   });
 
   el.folderInput.addEventListener('cancel', () => {
@@ -933,14 +1111,14 @@ function init() {
       try {
         const result = readDirectoryFileList(files);
         void loadDirectoryResult(result).catch((error) => {
-          const reason = getErrorMessage(
+          const reason = getFolderOpenErrorMessage(
             error,
             '폴더 목록을 읽는 중 오류가 발생했습니다.',
           );
           returnToLanding(`폴더를 열지 못했습니다: ${reason}`);
         });
       } catch (error) {
-        const reason = getErrorMessage(
+        const reason = getFolderOpenErrorMessage(
           error,
           '폴더 목록을 읽는 중 오류가 발생했습니다.',
         );
@@ -1059,6 +1237,18 @@ function init() {
     },
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState !== 'hidden' ||
+      state.screen !== 'workspace' ||
+      !session.hasActiveSession()
+    ) {
+      return;
+    }
+    panel.flushNote();
+    session.flushOnHidden();
+  });
+
   window.addEventListener('beforeunload', (event) => {
     if (state.screen !== 'workspace' || !session.hasActiveSession()) return;
     panel.flushNote();
@@ -1073,6 +1263,8 @@ function init() {
     panel.flushNote();
     session.closeSession();
   });
+
+  void refreshRecentFolders();
 }
 
 init();

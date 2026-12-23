@@ -4,9 +4,24 @@ import {
   parseRecord,
   serializeRecord,
 } from '../core/schema.js';
+import { isNotFoundError } from './directory.js';
 
 const PROVISIONAL_LOCK_PREFIX = 'photo-review:provisional:';
 const SESSION_LOCK_PREFIX = 'photo-review:session:';
+
+function padTwoDigits(value) {
+  return String(value).padStart(2, '0');
+}
+
+function formatUnreadableBackupFilename(date = new Date()) {
+  const year = date.getFullYear();
+  const month = padTwoDigits(date.getMonth() + 1);
+  const day = padTwoDigits(date.getDate());
+  const hours = padTwoDigits(date.getHours());
+  const minutes = padTwoDigits(date.getMinutes());
+  const seconds = padTwoDigits(date.getSeconds());
+  return `photo-review.unreadable-${year}${month}${day}-${hours}${minutes}${seconds}.json`;
+}
 
 function describeParseFailure(reason) {
   switch (reason) {
@@ -68,6 +83,118 @@ export async function readSidecarFromEntries(entries) {
   }
 
   return classifyParsedText(text);
+}
+
+function extractFileMetadata(file, fileHandle) {
+  return {
+    size:
+      typeof file.size === 'number' && Number.isFinite(file.size)
+        ? file.size
+        : 0,
+    lastModified:
+      typeof file.lastModified === 'number' &&
+      Number.isFinite(file.lastModified)
+        ? file.lastModified
+        : 0,
+    getFile: () => fileHandle.getFile(),
+  };
+}
+
+async function readSidecarTextFromHandle(
+  rootHandle,
+  filename = SIDECAR_FILENAME,
+) {
+  let fileHandle;
+  try {
+    fileHandle = await rootHandle.getFileHandle(filename);
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return { status: 'missing' };
+    }
+    throw error;
+  }
+
+  const file = await fileHandle.getFile();
+  const text = await file.text();
+  return {
+    status: 'ok',
+    text,
+    ...extractFileMetadata(file, fileHandle),
+  };
+}
+
+export async function readSidecarFromHandle(rootHandle) {
+  const readResult = await readSidecarTextFromHandle(
+    rootHandle,
+    SIDECAR_FILENAME,
+  );
+  if (readResult.status === 'missing') {
+    return { status: 'missing' };
+  }
+
+  const classified = classifyParsedText(readResult.text);
+  return {
+    ...classified,
+    size: readResult.size,
+    lastModified: readResult.lastModified,
+    getFile: readResult.getFile,
+  };
+}
+
+async function writeDataToFileHandle(fileHandle, data) {
+  const writable = await fileHandle.createWritable();
+  try {
+    await writable.write(data);
+    await writable.close();
+  } catch (error) {
+    try {
+      await writable.abort();
+    } catch {
+      // Ignore secondary abort failures so the original error propagates intact.
+    }
+    throw error;
+  }
+}
+
+export async function writeSidecarToHandle(rootHandle, record) {
+  const content = serializeRecord(record);
+  const fileHandle = await rootHandle.getFileHandle(SIDECAR_FILENAME, {
+    create: true,
+  });
+
+  await writeDataToFileHandle(fileHandle, content);
+
+  const rereadFile = await fileHandle.getFile();
+  const rereadText = await rereadFile.text();
+  return {
+    content,
+    rereadText,
+    ...extractFileMetadata(rereadFile, fileHandle),
+  };
+}
+
+export async function backupUnreadableSidecar(rootHandle, date = new Date()) {
+  const sourceHandle = await rootHandle.getFileHandle(SIDECAR_FILENAME);
+  const sourceFile = await sourceHandle.getFile();
+  const sourceBytes = new Uint8Array(await sourceFile.arrayBuffer());
+
+  const backupFilename = formatUnreadableBackupFilename(date);
+  const backupHandle = await rootHandle.getFileHandle(backupFilename, {
+    create: true,
+  });
+
+  await writeDataToFileHandle(backupHandle, sourceBytes);
+
+  const verifyFile = await backupHandle.getFile();
+  const verifyBytes = new Uint8Array(await verifyFile.arrayBuffer());
+  if (verifyBytes.byteLength !== sourceBytes.byteLength) {
+    throw new Error('보존 사본의 크기가 원본 파일과 일치하지 않습니다.');
+  }
+
+  return {
+    filename: backupFilename,
+    ...extractFileMetadata(verifyFile, backupHandle),
+  };
 }
 
 export async function importRecordFromFile(file) {

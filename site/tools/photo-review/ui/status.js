@@ -1,6 +1,10 @@
 import { SAVE_STATUSES } from '../core/status.js';
 import { formatDateTime, formatNumber } from './format.js';
-import { getReadOnlyReasonText } from './messages.js';
+import {
+  getReadOnlyReasonText,
+  getSaveLocationText,
+  getSaveStatusPillText,
+} from './messages.js';
 
 export function createStatusUI({
   pillBtnEl,
@@ -14,6 +18,7 @@ export function createStatusUI({
   popoverOrphansListEl,
   importBtnEl,
   importInputEl,
+  retryPermissionBtnEl,
   exportBtnEl,
   bannerEl,
   bannerMessageEl,
@@ -25,6 +30,7 @@ export function createStatusUI({
   dialogDetailsEl,
   dialogConfirmBtnEl,
   dialogCancelBtnEl,
+  onRetryPermission,
   onExport,
   onImportFile,
   onDialogClosed,
@@ -84,6 +90,11 @@ export function createStatusUI({
     closePopover();
   });
 
+  retryPermissionBtnEl?.addEventListener('click', () => {
+    closePopover();
+    onRetryPermission?.();
+  });
+
   exportBtnEl.addEventListener('click', () => {
     closePopover();
     onExport?.();
@@ -133,35 +144,46 @@ export function createStatusUI({
   });
 
   const applyPillClasses = (statusInfo) => {
-    const isReadOnly = statusInfo.status === SAVE_STATUSES.READ_ONLY;
-    const isWarning = !isReadOnly && (statusInfo.isWarning || pillEmphasized);
+    const { status } = statusInfo;
+    const isFolder = status === SAVE_STATUSES.SAVED_TO_FOLDER;
+    const isSaving = status === SAVE_STATUSES.SAVING;
+    const isBrowser = status === SAVE_STATUSES.SAVED_IN_BROWSER;
+    const isPermission = status === SAVE_STATUSES.PERMISSION_NEEDED;
+    const isError = status === SAVE_STATUSES.ERROR;
+    const isReadOnly = status === SAVE_STATUSES.READ_ONLY;
+    const isWarning =
+      !isReadOnly &&
+      !isError &&
+      ((isBrowser && statusInfo.isWarning) || pillEmphasized);
 
-    pillBtnEl.classList.toggle('is-browser', !isReadOnly);
+    pillBtnEl.classList.toggle('is-folder', isFolder);
+    pillBtnEl.classList.toggle('is-saving', isSaving);
+    pillBtnEl.classList.toggle('is-browser', isBrowser);
+    pillBtnEl.classList.toggle('is-permission', isPermission);
+    pillBtnEl.classList.toggle('is-error', isError);
     pillBtnEl.classList.toggle('is-readonly', isReadOnly);
     pillBtnEl.classList.toggle('is-warning', isWarning);
   };
 
   const renderStatus = (statusInfo, details = {}) => {
     lastStatusInfo = statusInfo;
-    if (
-      statusInfo.status === SAVE_STATUSES.READ_ONLY ||
-      statusInfo.unexportedCount === 0
-    ) {
+    if (!statusInfo.needsLeaveConfirmation) {
       pillEmphasized = false;
     }
 
-    if (statusInfo.status === SAVE_STATUSES.READ_ONLY) {
-      pillBtnEl.textContent = '⊘ 읽기 전용';
-    } else if (statusInfo.unexportedCount > 0) {
-      pillBtnEl.textContent = `◐ 이 브라우저에만 보관 중 · 내보내지 않은 변경 ${formatNumber(statusInfo.unexportedCount)}건`;
-    } else {
-      pillBtnEl.textContent = '◐ 이 브라우저에만 보관 중';
-    }
-
+    pillBtnEl.textContent = getSaveStatusPillText(statusInfo, details);
     applyPillClasses(statusInfo);
 
-    popoverLocationEl.textContent =
-      '이 브라우저(IndexedDB). 폴더에는 쓰지 않습니다';
+    if (retryPermissionBtnEl) {
+      retryPermissionBtnEl.hidden =
+        statusInfo.status !== SAVE_STATUSES.PERMISSION_NEEDED;
+    }
+
+    exportBtnEl.hidden =
+      statusInfo.status === SAVE_STATUSES.SAVED_TO_FOLDER ||
+      statusInfo.status === SAVE_STATUSES.SAVING;
+
+    popoverLocationEl.textContent = getSaveLocationText(statusInfo, details);
 
     if (statusInfo.readOnlyReason) {
       popoverReadOnlyEl.textContent = getReadOnlyReasonText(
@@ -173,8 +195,11 @@ export function createStatusUI({
       popoverReadOnlyRowEl.hidden = true;
     }
 
+    const displayedSavedAt = details.hasDirectoryHandle
+      ? details.lastFolderSavedAt
+      : details.lastSavedAt;
     popoverSavedAtEl.textContent = formatDateTime(
-      details.lastSavedAt,
+      displayedSavedAt,
       '기록 없음',
     );
     popoverExportedAtEl.textContent = formatDateTime(
@@ -214,7 +239,7 @@ export function createStatusUI({
   const hideBanner = () => {
     cancelBannerTimer();
     bannerEl.hidden = true;
-    bannerEl.classList.remove('is-warning');
+    bannerEl.classList.remove('is-warning', 'is-error');
     bannerMessageEl.textContent = '';
     bannerActionsEl.replaceChildren();
   };
@@ -228,6 +253,7 @@ export function createStatusUI({
     cancelBannerTimer();
     bannerMessageEl.textContent = message;
     bannerEl.classList.toggle('is-warning', tone === 'warning');
+    bannerEl.classList.toggle('is-error', tone === 'error');
 
     const fragment = document.createDocumentFragment();
     for (const action of actions) {

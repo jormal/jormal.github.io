@@ -1,7 +1,11 @@
+import { countRatedEntries } from '../core/session.js';
+
 const DB_NAME = 'photo-review-db';
 const DB_VERSION = 1;
 const ALBUMS_STORE = 'albums';
 const PROVISIONAL_KEYS_STORE = 'provisionalKeys';
+
+export const MAX_RECENT_FOLDERS = 5;
 
 let dbPromise = null;
 
@@ -133,6 +137,60 @@ export async function putAlbum(albumData) {
   await runTransaction(ALBUMS_STORE, 'readwrite', (store) =>
     store.put(albumData),
   );
+}
+
+// Stage 3 album rows lack folderName, photoCount, ratedCount, and lastOpenedAt, so fall back to legacy fields.
+function toRecentFolderCard(album) {
+  if (!album || typeof album !== 'object' || !album.albumId) return null;
+
+  const folderName =
+    typeof album.folderName === 'string' && album.folderName.length > 0
+      ? album.folderName
+      : typeof album.record?.rootName === 'string'
+        ? album.record.rootName
+        : '';
+  if (!folderName) return null;
+
+  const lastOpenedAt =
+    album.lastOpenedAt ?? album.updatedAt ?? album.record?.savedAt ?? null;
+  const openedMs =
+    typeof lastOpenedAt === 'string' ? Date.parse(lastOpenedAt) : Number.NaN;
+  if (Number.isNaN(openedMs)) return null;
+
+  const photoCount =
+    typeof album.photoCount === 'number' && Number.isFinite(album.photoCount)
+      ? album.photoCount
+      : Array.isArray(album.photoList)
+        ? album.photoList.length
+        : 0;
+  const ratedCount =
+    typeof album.ratedCount === 'number' && Number.isFinite(album.ratedCount)
+      ? album.ratedCount
+      : countRatedEntries(album.record);
+
+  return {
+    albumId: album.albumId,
+    folderName,
+    photoCount,
+    ratedCount,
+    lastOpenedAt,
+    directoryHandle: album.directoryHandle ?? null,
+  };
+}
+
+export async function getRecentFolders(limit = MAX_RECENT_FOLDERS) {
+  const albums = await getAllAlbums();
+  const cards = [];
+
+  for (const album of albums) {
+    const card = toRecentFolderCard(album);
+    if (card) {
+      cards.push(card);
+    }
+  }
+
+  cards.sort((a, b) => Date.parse(b.lastOpenedAt) - Date.parse(a.lastOpenedAt));
+  return cards.slice(0, Math.max(0, limit));
 }
 
 export async function getProvisionalAlbumId(provisionalKey) {

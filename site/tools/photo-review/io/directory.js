@@ -115,6 +115,7 @@ async function scanDirectoryTree(
   return {
     rootName,
     entries,
+    rootHandle: null,
     canWriteSidecar: false,
   };
 }
@@ -127,6 +128,55 @@ async function* listHandleChildren(dirHandle) {
 
 export function isAbortError(error) {
   return Boolean(error && error.name === 'AbortError');
+}
+
+export function isNotAllowedError(error) {
+  return Boolean(error && error.name === 'NotAllowedError');
+}
+
+export function isNotFoundError(error) {
+  return Boolean(error && error.name === 'NotFoundError');
+}
+
+async function queryDirectoryPermission(handle, mode = 'readwrite') {
+  if (!handle || typeof handle.queryPermission !== 'function') {
+    return 'denied';
+  }
+  try {
+    return await handle.queryPermission({ mode });
+  } catch {
+    return 'denied';
+  }
+}
+
+export async function requestDirectoryPermission(handle, mode = 'readwrite') {
+  if (!handle || typeof handle.requestPermission !== 'function') {
+    return 'denied';
+  }
+  return handle.requestPermission({ mode });
+}
+
+export function canReopenDirectoryHandle(handle) {
+  return Boolean(handle && typeof handle.requestPermission === 'function');
+}
+
+export async function requestReopenDirectoryPermission(handle) {
+  if (!canReopenDirectoryHandle(handle)) {
+    return 'denied';
+  }
+
+  // Request write permission first inside the click gesture, then fall back to read.
+  const writePerm = await requestDirectoryPermission(handle, 'readwrite');
+  if (writePerm === 'granted') {
+    return 'readwrite';
+  }
+
+  let readPerm = await queryDirectoryPermission(handle, 'read');
+  if (readPerm === 'prompt') {
+    readPerm = await requestDirectoryPermission(handle, 'read');
+  }
+
+  return readPerm === 'granted' ? 'read' : 'denied';
 }
 
 export function supportsDirectoryPicker() {
@@ -153,7 +203,7 @@ export async function pickDirectoryHandle() {
   }
 
   try {
-    const handle = await globalThis.showDirectoryPicker({ mode: 'read' });
+    const handle = await globalThis.showDirectoryPicker({ mode: 'readwrite' });
     return { cancelled: false, handle };
   } catch (error) {
     if (isAbortError(error)) {
@@ -171,7 +221,7 @@ export async function scanDirectoryHandle(
     throw new TypeError('A FileSystemDirectoryHandle is required.');
   }
 
-  return scanDirectoryTree(rootHandle, {
+  const scanResult = await scanDirectoryTree(rootHandle, {
     signal,
     onProgress,
     listChildren: listHandleChildren,
@@ -179,6 +229,18 @@ export async function scanDirectoryHandle(
     isFile: (node) => node.kind === 'file',
     getFile: (node) => node.getFile(),
   });
+
+  // Never prompt during scanning; reflect only currently granted write permission.
+  const writePermission = await queryDirectoryPermission(
+    rootHandle,
+    'readwrite',
+  );
+
+  return {
+    ...scanResult,
+    rootHandle,
+    canWriteSidecar: writePermission === 'granted',
+  };
 }
 
 export function readDirectoryFileList(fileList) {
@@ -213,6 +275,7 @@ export function readDirectoryFileList(fileList) {
   return {
     rootName: rootName || '선택한 폴더',
     entries,
+    rootHandle: null,
     canWriteSidecar: false,
   };
 }
