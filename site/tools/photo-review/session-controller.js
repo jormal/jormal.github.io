@@ -809,6 +809,10 @@ export function createSessionController({
     retryFolderWrite,
     flushOnHidden,
     getStatusSnapshot,
+    getAlbumId: () =>
+      typeof state.albumId === 'string' && state.albumId.length > 0
+        ? state.albumId
+        : null,
     hasActiveSession: () => state.active,
     isReadOnly: () => Boolean(state.readOnlyReason),
     needsLeaveConfirmation: () =>

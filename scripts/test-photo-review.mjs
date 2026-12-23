@@ -25,8 +25,12 @@ import {
   SUPPORTED_PHOTO_EXTENSIONS,
   computeProvisionalAlbumKey,
   createFingerprint,
+  createThumbnailCacheKey,
   evaluateAlbumMatch,
   getFileExtension,
+  getFolderPath,
+  getThumbnailAlbumKeyRange,
+  isHeicPath,
   isSupportedPhotoPath,
   normalizeRelativePath,
 } from '../site/tools/photo-review/core/keys.js';
@@ -61,12 +65,22 @@ import {
   calculateObjectUrlLimit,
   clampViewportTransform,
   getFitScale,
+  getGridFirstVisibleFolder,
+  getGridVerticalTargetIndex,
   getGridVisibleRange,
   getHorizontalVisibleRange,
   getNormalizedCenter,
   getVerticalVisibleRange,
+  hasFolderBoundaryBefore,
   preserveViewportOnPhotoChange,
 } from '../site/tools/photo-review/core/viewport.js';
+import {
+  THUMBNAIL_JPEG_QUALITY,
+  THUMBNAIL_MAX_EDGE,
+  computeThumbnailDimensions,
+  selectObjectUrlsToEvict,
+  summarizeThumbnailProgress,
+} from '../site/tools/photo-review/core/thumbnails.js';
 import {
   ACTIONS,
   VIEWS,
@@ -2970,6 +2984,361 @@ test('session: picks pending-only record entries and keeps entries modified agai
     modifiedDuringWrite,
   );
   assert.deepEqual(confirmed, ['day0/ORPHAN.JPG', nfcPath]);
+});
+
+// ============================================================================
+// Stage 5: core/keys (thumbnail cache key), core/thumbnails, core/viewport, core/keymap
+// ============================================================================
+
+test('keys: detects HEIC paths, extracts normalized folder paths, and builds D30 thumbnail cache keys and album key ranges', () => {
+  assert.equal(isHeicPath('day1/IMG_0001.HEIC'), true);
+  assert.equal(isHeicPath('day1/IMG_0002.heif'), true);
+  assert.equal(isHeicPath('day1/IMG_0003.JPG'), false);
+  assert.equal(isHeicPath('README'), false);
+
+  const nfcPath = '여행/광장/IMG_1.JPG'.normalize('NFC');
+  const nfdPath = '여행/광장/IMG_1.JPG'.normalize('NFD');
+  assert.equal(getFolderPath('IMG_0001.JPG'), '');
+  assert.equal(getFolderPath('day1\\sub\\IMG_0001.JPG'), 'day1/sub');
+  assert.equal(getFolderPath(nfdPath), '여행/광장'.normalize('NFC'));
+
+  const keyNfc = createThumbnailCacheKey({
+    albumId: 'album-1',
+    relPath: nfcPath,
+    size: 12345,
+    lastModified: 1766400000000,
+  });
+  const keyNfd = createThumbnailCacheKey({
+    albumId: 'album-1',
+    relPath: nfdPath,
+    size: 12345,
+    lastModified: 1766400000000,
+  });
+  assert.equal(keyNfc, keyNfd);
+
+  // Changing any of the 4 D30 fields produces a distinct cache key.
+  assert.notEqual(
+    keyNfc,
+    createThumbnailCacheKey({
+      albumId: 'album-2',
+      relPath: nfcPath,
+      size: 12345,
+      lastModified: 1766400000000,
+    }),
+  );
+  assert.notEqual(
+    keyNfc,
+    createThumbnailCacheKey({
+      albumId: 'album-1',
+      relPath: '여행/광장/IMG_2.JPG',
+      size: 12345,
+      lastModified: 1766400000000,
+    }),
+  );
+  assert.notEqual(
+    keyNfc,
+    createThumbnailCacheKey({
+      albumId: 'album-1',
+      relPath: nfcPath,
+      size: 12346,
+      lastModified: 1766400000000,
+    }),
+  );
+  assert.notEqual(
+    keyNfc,
+    createThumbnailCacheKey({
+      albumId: 'album-1',
+      relPath: nfcPath,
+      size: 12345,
+      lastModified: 1766400000001,
+    }),
+  );
+
+  // Album range bounds include all keys of the album and exclude prefix-similar album IDs.
+  const range = getThumbnailAlbumKeyRange('album');
+  const ownKey = createThumbnailCacheKey({
+    albumId: 'album',
+    relPath: 'day1/IMG_1.JPG',
+    size: 100,
+    lastModified: 1000,
+  });
+  const siblingPrefixKey = createThumbnailCacheKey({
+    albumId: 'album-2',
+    relPath: 'day1/IMG_1.JPG',
+    size: 100,
+    lastModified: 1000,
+  });
+  assert.equal(ownKey >= range.lower && ownKey < range.upper, true);
+  assert.equal(
+    siblingPrefixKey >= range.lower && siblingPrefixKey < range.upper,
+    false,
+  );
+
+  assert.throws(() =>
+    createThumbnailCacheKey({
+      albumId: '',
+      relPath: 'a.jpg',
+      size: 100,
+      lastModified: 1000,
+    }),
+  );
+});
+
+test('thumbnails: computes 320px long-edge dimensions without upscaling small photos', () => {
+  assert.equal(THUMBNAIL_MAX_EDGE, 320);
+  assert.equal(THUMBNAIL_JPEG_QUALITY, 0.7);
+
+  assert.deepEqual(computeThumbnailDimensions(4000, 3000), {
+    width: 320,
+    height: 240,
+    resized: true,
+  });
+  assert.deepEqual(computeThumbnailDimensions(3000, 4000), {
+    width: 240,
+    height: 320,
+    resized: true,
+  });
+  assert.deepEqual(computeThumbnailDimensions(1000, 1000), {
+    width: 320,
+    height: 320,
+    resized: true,
+  });
+
+  // Images with long edge <= 320 are never upscaled.
+  assert.deepEqual(computeThumbnailDimensions(320, 200), {
+    width: 320,
+    height: 200,
+    resized: false,
+  });
+  assert.deepEqual(computeThumbnailDimensions(180, 240), {
+    width: 180,
+    height: 240,
+    resized: false,
+  });
+  assert.deepEqual(computeThumbnailDimensions(0, 240), {
+    width: 0,
+    height: 0,
+    resized: false,
+  });
+});
+
+test('thumbnails: evicts least-recently-used Object URLs over limit while preserving visible tiles', () => {
+  const ordered = ['a', 'b', 'c', 'd', 'e'];
+
+  // At or below limit -> nothing evicted.
+  assert.deepEqual(
+    selectObjectUrlsToEvict({
+      orderedKeys: ordered,
+      limit: 5,
+      protectedKeys: new Set(['a']),
+    }),
+    [],
+  );
+
+  // Over limit by 2 -> skips visible keys 'a' and 'c', evicts 'b' and 'd'.
+  assert.deepEqual(
+    selectObjectUrlsToEvict({
+      orderedKeys: ordered,
+      limit: 3,
+      protectedKeys: new Set(['a', 'c']),
+    }),
+    ['b', 'd'],
+  );
+
+  // When all keys are visible, nothing is evicted.
+  assert.deepEqual(
+    selectObjectUrlsToEvict({
+      orderedKeys: ['a', 'b', 'c'],
+      limit: 1,
+      protectedKeys: new Set(['a', 'b', 'c']),
+    }),
+    [],
+  );
+});
+
+test('thumbnails: summarizes progress as generated + cached + failed against total and hides when complete', () => {
+  assert.deepEqual(
+    summarizeThumbnailProgress({
+      total: 2876,
+      generated: 500,
+      cached: 700,
+      failed: 4,
+    }),
+    {
+      total: 2876,
+      generated: 500,
+      cached: 700,
+      failed: 4,
+      completed: 1204,
+      remaining: 1672,
+      isComplete: false,
+      shouldShow: true,
+    },
+  );
+
+  assert.deepEqual(
+    summarizeThumbnailProgress({
+      total: 100,
+      generated: 40,
+      cached: 55,
+      failed: 5,
+    }),
+    {
+      total: 100,
+      generated: 40,
+      cached: 55,
+      failed: 5,
+      completed: 100,
+      remaining: 0,
+      isComplete: true,
+      shouldShow: false,
+    },
+  );
+
+  assert.deepEqual(
+    summarizeThumbnailProgress({
+      total: 0,
+      generated: 0,
+      cached: 0,
+      failed: 0,
+    }),
+    {
+      total: 0,
+      generated: 0,
+      cached: 0,
+      failed: 0,
+      completed: 0,
+      remaining: 0,
+      isComplete: true,
+      shouldShow: false,
+    },
+  );
+});
+
+test('viewport: navigates grid rows vertically staying in place out of bounds and selects first visible row folder', () => {
+  // 10 photos in 4 columns: row 0 (0..3), row 1 (4..7), row 2 (8..9)
+  assert.equal(
+    getGridVerticalTargetIndex({
+      currentIndex: 1,
+      columns: 4,
+      totalCount: 10,
+      deltaRows: 1,
+    }),
+    5,
+  );
+  assert.equal(
+    getGridVerticalTargetIndex({
+      currentIndex: 5,
+      columns: 4,
+      totalCount: 10,
+      deltaRows: 1,
+    }),
+    9,
+  );
+  // Out of bounds below partial last row -> stay in place.
+  assert.equal(
+    getGridVerticalTargetIndex({
+      currentIndex: 6,
+      columns: 4,
+      totalCount: 10,
+      deltaRows: 1,
+    }),
+    6,
+  );
+  // Out of bounds above first row -> stay in place.
+  assert.equal(
+    getGridVerticalTargetIndex({
+      currentIndex: 2,
+      columns: 4,
+      totalCount: 10,
+      deltaRows: -1,
+    }),
+    2,
+  );
+  assert.equal(
+    getGridVerticalTargetIndex({
+      currentIndex: 8,
+      columns: 4,
+      totalCount: 10,
+      deltaRows: -1,
+    }),
+    4,
+  );
+  assert.equal(
+    getGridVerticalTargetIndex({
+      currentIndex: 0,
+      columns: 4,
+      totalCount: 0,
+      deltaRows: 1,
+    }),
+    -1,
+  );
+
+  const photos = [
+    { relPath: 'root_1.jpg' },
+    { relPath: 'root_2.jpg' },
+    { relPath: 'day1/IMG_1.JPG' },
+    { relPath: 'day1/IMG_2.JPG' },
+    { relPath: 'day2/sub/IMG_3.JPG' },
+  ];
+
+  assert.equal(
+    getGridFirstVisibleFolder({ photos, visibleStartRow: 0, columns: 2 }),
+    '',
+  );
+  assert.equal(
+    getGridFirstVisibleFolder({ photos, visibleStartRow: 1, columns: 2 }),
+    'day1',
+  );
+  assert.equal(
+    getGridFirstVisibleFolder({ photos, visibleStartRow: 2, columns: 2 }),
+    'day2/sub',
+  );
+  assert.equal(
+    getGridFirstVisibleFolder({ photos: [], visibleStartRow: 0, columns: 2 }),
+    null,
+  );
+
+  assert.equal(hasFolderBoundaryBefore(photos, 0), false);
+  assert.equal(hasFolderBoundaryBefore(photos, 1), false);
+  assert.equal(hasFolderBoundaryBefore(photos, 2), true);
+  assert.equal(hasFolderBoundaryBefore(photos, 3), false);
+  assert.equal(hasFolderBoundaryBefore(photos, 4), true);
+});
+
+test('keymap: maps ArrowUp and ArrowDown to grid row navigation only in grid view', () => {
+  assert.equal(
+    resolveKeyAction({ code: 'ArrowUp', key: 'ArrowUp' }, { view: VIEWS.GRID }),
+    ACTIONS.GRID_PREV_ROW,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'ArrowDown', key: 'ArrowDown' },
+      { view: VIEWS.GRID },
+    ),
+    ACTIONS.GRID_NEXT_ROW,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'ArrowDown', key: 'ArrowDown' },
+      { view: VIEWS.GRID, singleKeyDisabled: true },
+    ),
+    ACTIONS.GRID_NEXT_ROW,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'ArrowUp', key: 'ArrowUp' },
+      { view: VIEWS.SINGLE },
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'ArrowUp', key: 'ArrowUp', shiftKey: true },
+      { view: VIEWS.GRID },
+    ),
+    ACTIONS.PAN_UP,
+  );
 });
 
 // ============================================================================

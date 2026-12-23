@@ -1,3 +1,5 @@
+import { getFolderPath } from './keys.js';
+
 export const FILMSTRIP_TILE_SIZE = 72;
 export const FILE_TREE_ROW_HEIGHT = 32;
 export const GRID_TILE_SIZE_SMALL = 112;
@@ -196,6 +198,67 @@ export function calculateObjectUrlLimit(itemsPerScreen) {
     MIN_OBJECT_URL_LIMIT,
     safeCount * OBJECT_URL_SCREEN_MULTIPLIER,
   );
+}
+
+export function getGridVerticalTargetIndex({
+  currentIndex,
+  columns,
+  totalCount,
+  deltaRows,
+}) {
+  if (!Number.isInteger(totalCount) || totalCount <= 0) return -1;
+  if (
+    !Number.isInteger(currentIndex) ||
+    currentIndex < 0 ||
+    currentIndex >= totalCount
+  ) {
+    return -1;
+  }
+  if (!Number.isInteger(columns) || columns <= 0) return currentIndex;
+  if (!Number.isInteger(deltaRows) || deltaRows === 0) return currentIndex;
+
+  const nextIndex = currentIndex + deltaRows * columns;
+  if (nextIndex < 0 || nextIndex >= totalCount) {
+    return currentIndex;
+  }
+  return nextIndex;
+}
+
+export function getGridFirstVisibleFolder({
+  photos,
+  visibleStartRow = 0,
+  columns = 1,
+} = {}) {
+  if (!Array.isArray(photos) || photos.length === 0) return null;
+  const safeColumns = Number.isInteger(columns) && columns > 0 ? columns : 1;
+  const safeRow =
+    Number.isInteger(visibleStartRow) && visibleStartRow > 0
+      ? visibleStartRow
+      : 0;
+  const firstIndex = safeRow * safeColumns;
+  if (firstIndex >= photos.length) return null;
+
+  const photo = photos[firstIndex];
+  const relPath = typeof photo === 'string' ? photo : (photo?.relPath ?? '');
+  return getFolderPath(relPath);
+}
+
+export function hasFolderBoundaryBefore(photos, index) {
+  if (
+    !Array.isArray(photos) ||
+    !Number.isInteger(index) ||
+    index <= 0 ||
+    index >= photos.length
+  ) {
+    return false;
+  }
+  const current = photos[index];
+  const previous = photos[index - 1];
+  const currentPath =
+    typeof current === 'string' ? current : (current?.relPath ?? '');
+  const previousPath =
+    typeof previous === 'string' ? previous : (previous?.relPath ?? '');
+  return getFolderPath(currentPath) !== getFolderPath(previousPath);
 }
 
 export function getFitScale(

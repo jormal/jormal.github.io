@@ -856,10 +856,28 @@
 
 .pr-context-path {
   color: var(--pr-text-muted);
+  flex: 1 1 auto;
   font-size: 0.82rem;
   margin: 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-grid-size-switch {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.pr-grid-size-switch .pr-seg-btn {
+  padding: 0 9px;
+}
+
+.pr-context-progress {
+  color: var(--pr-text-muted);
+  flex: 0 0 auto;
+  font-size: 0.78rem;
   white-space: nowrap;
 }
 
@@ -875,13 +893,23 @@
    Single-photo stage (#161616 neutral background, no transitions)
    ========================================================================== */
 
+.pr-single-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+}
+
 .pr-stage {
   align-items: center;
   background: var(--pr-stage-bg);
   display: flex;
   flex: 1 1 auto;
-  height: 100%;
   justify-content: center;
+  min-height: 0;
   overflow: hidden;
   position: relative;
   width: 100%;
@@ -1010,6 +1038,203 @@
 
 .pr-stage-card .pr-btn {
   margin-top: 14px;
+}
+
+/* ==========================================================================
+   Virtualized Filmstrip & Grid Views (D31, D44, D49)
+   ========================================================================== */
+
+.pr-filmstrip {
+  background: var(--pr-bg);
+  border-top: 1px solid var(--pr-border);
+  flex: 0 0 88px;
+  height: 88px;
+  min-width: 0;
+  overflow: hidden;
+  width: 100%;
+}
+
+.pr-filmstrip-scroll {
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  position: relative;
+  scrollbar-width: thin;
+  width: 100%;
+}
+
+.pr-filmstrip-spacer {
+  height: 100%;
+  min-height: 72px;
+  position: relative;
+}
+
+.pr-filmstrip-tiles {
+  height: 100%;
+  left: 0;
+  position: absolute;
+  top: 0;
+  width: 100%;
+}
+
+.pr-grid-view {
+  background: var(--pr-bg);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.pr-grid-folder-header {
+  align-items: center;
+  background: var(--pr-surface);
+  border-bottom: 1px solid var(--pr-border);
+  color: var(--pr-text-muted);
+  display: flex;
+  flex: 0 0 30px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  height: 30px;
+  overflow: hidden;
+  padding: 0 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-grid-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  position: relative;
+}
+
+.pr-grid-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.pr-grid-tiles {
+  left: 12px;
+  position: absolute;
+  right: 12px;
+  top: 12px;
+}
+
+.pr-grid-empty {
+  color: var(--pr-text-muted);
+  font-size: 0.88rem;
+  margin: 0;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.pr-tile {
+  background: var(--pr-surface);
+  border: 1px solid var(--pr-border);
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  left: 0;
+  overflow: visible;
+  position: absolute;
+  top: 0;
+  transition: none;
+  user-select: none;
+}
+
+.pr-tile.is-filmstrip {
+  top: 50%;
+}
+
+.pr-tile:hover {
+  border-color: var(--pr-border-strong);
+}
+
+.pr-tile.is-current {
+  border: 2px solid var(--pr-focus);
+}
+
+.pr-tile.has-folder-boundary::before {
+  background: var(--pr-accent-border);
+  bottom: 2px;
+  content: '';
+  left: -5px;
+  pointer-events: none;
+  position: absolute;
+  top: 2px;
+  width: 2px;
+}
+
+.pr-tile-surface {
+  align-items: center;
+  background: var(--pr-surface);
+  display: flex;
+  height: 100%;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+}
+
+.pr-tile.is-failed .pr-tile-surface {
+  background-color: var(--pr-surface);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(238, 240, 235, 0.1) 0,
+    rgba(238, 240, 235, 0.1) 4px,
+    transparent 4px,
+    transparent 10px
+  );
+}
+
+.pr-tile-img {
+  display: block;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  transition: none;
+  width: 100%;
+}
+
+.pr-tile-placeholder {
+  color: var(--pr-text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pr-tile-rating {
+  background: rgba(22, 22, 22, 0.88);
+  border: 1px solid var(--pr-border-strong);
+  bottom: 3px;
+  color: var(--pr-focus);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  left: 3px;
+  line-height: 1.25;
+  padding: 1px 4px;
+  pointer-events: none;
+  position: absolute;
+}
+
+.pr-tile-note {
+  background: rgba(22, 22, 22, 0.88);
+  border: 1px solid var(--pr-border-strong);
+  bottom: 3px;
+  color: var(--pr-text);
+  font-size: 0.68rem;
+  line-height: 1.25;
+  padding: 1px 4px;
+  pointer-events: none;
+  position: absolute;
+  right: 3px;
 }
 
 /* ==========================================================================

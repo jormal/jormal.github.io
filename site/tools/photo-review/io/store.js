@@ -1,9 +1,11 @@
+import { getThumbnailAlbumKeyRange } from '../core/keys.js';
 import { countRatedEntries } from '../core/session.js';
 
 const DB_NAME = 'photo-review-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const ALBUMS_STORE = 'albums';
 const PROVISIONAL_KEYS_STORE = 'provisionalKeys';
+const THUMBS_STORE = 'thumbs';
 
 export const MAX_RECENT_FOLDERS = 5;
 
@@ -39,6 +41,9 @@ function openStore() {
       }
       if (!db.objectStoreNames.contains(PROVISIONAL_KEYS_STORE)) {
         db.createObjectStore(PROVISIONAL_KEYS_STORE, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(THUMBS_STORE)) {
+        db.createObjectStore(THUMBS_STORE);
       }
     };
 
@@ -214,6 +219,58 @@ export async function putProvisionalAlbumId(
       updatedAt,
     }),
   );
+}
+
+export async function getCachedThumbnailKeys(albumId) {
+  if (typeof albumId !== 'string' || albumId.length === 0) {
+    return new Set();
+  }
+
+  try {
+    const { lower, upper } = getThumbnailAlbumKeyRange(albumId);
+    const range = IDBKeyRange.bound(lower, upper, false, true);
+    const keys = await runTransaction(THUMBS_STORE, 'readonly', (store) =>
+      store.getAllKeys(range),
+    );
+    return new Set(Array.isArray(keys) ? keys : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export async function getThumbnailBlob(cacheKey) {
+  if (typeof cacheKey !== 'string' || cacheKey.length === 0) {
+    return null;
+  }
+
+  try {
+    const result = await runTransaction(THUMBS_STORE, 'readonly', (store) =>
+      store.get(cacheKey),
+    );
+    return result instanceof Blob ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function putThumbnailBlob(cacheKey, blob) {
+  if (
+    typeof cacheKey !== 'string' ||
+    cacheKey.length === 0 ||
+    !(blob instanceof Blob)
+  ) {
+    return false;
+  }
+
+  try {
+    await runTransaction(THUMBS_STORE, 'readwrite', (store) =>
+      store.put(blob, cacheKey),
+    );
+    return true;
+  } catch {
+    // R9: ignore cache write failures such as quota exhaustion and continue.
+    return false;
+  }
 }
 
 export async function requestStoragePersistence() {

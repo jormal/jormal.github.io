@@ -253,10 +253,17 @@
                 이어갑니다.
               </li>
               <li>
+                폴더를 열면 썸네일을 기다리지 않고 바로 리뷰를 시작하며, 보고
+                있는 위치부터 썸네일을 만들어 필름스트립과 격자 보기에 채우고 이
+                브라우저에 캐시합니다.
+              </li>
+              <li>
                 키보드로 사진을 넘기고 평가합니다: 이동(<code>←</code>
-                <code>→</code> <code>K</code> <code>J</code> <code>Space</code>
-                <code>Home</code> <code>End</code> <code>[</code> <code>]</code>
-                <code>L</code>), 별점(<code>1</code>~<code>5</code>, 해제
+                <code>→</code> <code>↑</code> <code>↓</code> <code>K</code>
+                <code>J</code> <code>Space</code> <code>Home</code>
+                <code>End</code> <code>[</code> <code>]</code>), 보기 전환(
+                <code>G</code> 격자, <code>L</code> 파일, <code>Enter</code> 한
+                장 보기), 별점(<code>1</code>~<code>5</code>, 해제
                 <code>0</code>), 메모(<code>M</code>, 나가기 <code>Esc</code>,
                 저장 후 다음 <code>Cmd/Ctrl+Enter</code>).
               </li>
@@ -349,6 +356,14 @@
               </button>
               <button
                 type="button"
+                id="view-grid-btn"
+                class="pr-seg-btn"
+                aria-pressed="false"
+              >
+                격자
+              </button>
+              <button
+                type="button"
                 id="view-files-btn"
                 class="pr-seg-btn"
                 aria-pressed="false"
@@ -356,66 +371,135 @@
                 파일
               </button>
             </div>
+            <div
+              id="grid-size-switch"
+              class="pr-grid-size-switch"
+              role="group"
+              aria-label="격자 칸 크기"
+              hidden
+            >
+              <button
+                type="button"
+                id="grid-size-s-btn"
+                class="pr-seg-btn"
+                aria-pressed="false"
+              >
+                S
+              </button>
+              <button
+                type="button"
+                id="grid-size-m-btn"
+                class="pr-seg-btn is-active"
+                aria-pressed="true"
+              >
+                M
+              </button>
+            </div>
             <p
               id="context-folder-path"
               class="pr-context-path"
               aria-label="현재 폴더 경로"
             ></p>
+            <span
+              id="thumbnail-progress"
+              class="pr-context-progress pr-tabular"
+              hidden
+            ></span>
           </div>
 
           <div class="pr-left-body">
-            <div
-              id="single-view"
-              class="pr-stage"
-              tabindex="0"
-              aria-label="한 장 보기 스테이지"
-            >
-              <button
-                type="button"
-                id="stage-prev-btn"
-                class="pr-stage-nav pr-stage-nav-prev"
-                aria-label="이전 사진"
+            <div id="single-pane" class="pr-single-pane">
+              <div
+                id="single-view"
+                class="pr-stage"
+                tabindex="0"
+                aria-label="한 장 보기 스테이지"
               >
-                <span aria-hidden="true">‹</span>
-              </button>
+                <button
+                  type="button"
+                  id="stage-prev-btn"
+                  class="pr-stage-nav pr-stage-nav-prev"
+                  aria-label="이전 사진"
+                >
+                  <span aria-hidden="true">‹</span>
+                </button>
 
-              <div class="pr-stage-media">
-                <img id="stage-img" class="pr-stage-img" alt="" hidden />
+                <div class="pr-stage-media">
+                  <img id="stage-img" class="pr-stage-img" alt="" hidden />
 
-                <div id="stage-error-card" class="pr-stage-card" hidden>
-                  <span id="stage-error-kind" class="pr-stage-card-kind"></span>
-                  <p id="stage-error-name" class="pr-stage-card-name"></p>
-                  <p id="stage-error-reason" class="pr-stage-card-reason"></p>
+                  <div id="stage-error-card" class="pr-stage-card" hidden>
+                    <span
+                      id="stage-error-kind"
+                      class="pr-stage-card-kind"
+                    ></span>
+                    <p id="stage-error-name" class="pr-stage-card-name"></p>
+                    <p id="stage-error-reason" class="pr-stage-card-reason"></p>
+                  </div>
+
+                  <div id="stage-empty-card" class="pr-stage-card" hidden>
+                    <p id="stage-empty-message" class="pr-stage-card-reason">
+                      이 폴더에는 파일이 없습니다.
+                    </p>
+                    <button type="button" id="empty-open-btn" class="pr-btn">
+                      다른 폴더 선택
+                    </button>
+                  </div>
                 </div>
 
-                <div id="stage-empty-card" class="pr-stage-card" hidden>
-                  <p id="stage-empty-message" class="pr-stage-card-reason">
-                    이 폴더에는 파일이 없습니다.
-                  </p>
-                  <button type="button" id="empty-open-btn" class="pr-btn">
-                    다른 폴더 선택
-                  </button>
+                <button
+                  type="button"
+                  id="stage-next-btn"
+                  class="pr-stage-nav pr-stage-nav-next"
+                  aria-label="다음 사진"
+                >
+                  <span aria-hidden="true">›</span>
+                </button>
+
+                <div id="stage-caption" class="pr-stage-caption" hidden>
+                  <span
+                    id="stage-caption-name"
+                    class="pr-stage-caption-name"
+                  ></span>
+                  <span
+                    id="stage-caption-counter"
+                    class="pr-stage-caption-counter"
+                  ></span>
                 </div>
               </div>
 
-              <button
-                type="button"
-                id="stage-next-btn"
-                class="pr-stage-nav pr-stage-nav-next"
-                aria-label="다음 사진"
-              >
-                <span aria-hidden="true">›</span>
-              </button>
+              <div id="filmstrip" class="pr-filmstrip" hidden>
+                <div
+                  id="filmstrip-scroll"
+                  class="pr-filmstrip-scroll"
+                  role="listbox"
+                  aria-orientation="horizontal"
+                  aria-label="사진 필름스트립"
+                  tabindex="0"
+                >
+                  <div id="filmstrip-spacer" class="pr-filmstrip-spacer">
+                    <div id="filmstrip-tiles" class="pr-filmstrip-tiles"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
 
-              <div id="stage-caption" class="pr-stage-caption" hidden>
-                <span
-                  id="stage-caption-name"
-                  class="pr-stage-caption-name"
-                ></span>
-                <span
-                  id="stage-caption-counter"
-                  class="pr-stage-caption-counter"
-                ></span>
+            <div id="grid-view" class="pr-grid-view" hidden>
+              <div
+                id="grid-folder-header"
+                class="pr-grid-folder-header"
+                hidden
+              ></div>
+              <div
+                id="grid-scroll"
+                class="pr-grid-scroll"
+                role="listbox"
+                aria-label="사진 격자"
+                tabindex="0"
+              >
+                <div id="grid-spacer" class="pr-grid-spacer">
+                  <div id="grid-tiles" class="pr-grid-tiles"></div>
+                </div>
+                <p id="grid-empty" class="pr-grid-empty" hidden></p>
               </div>
             </div>
 

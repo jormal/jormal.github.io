@@ -12,6 +12,7 @@ export const SUPPORTED_PHOTO_EXTENSIONS = Object.freeze([
 export const ALBUM_MATCH_AUTO_THRESHOLD = 0.8;
 
 const SUPPORTED_EXTENSION_SET = new Set(SUPPORTED_PHOTO_EXTENSIONS);
+const HEIC_EXTENSION_SET = new Set(['heic', 'heif']);
 
 export function normalizeRelativePath(relPath) {
   if (typeof relPath !== 'string') {
@@ -46,6 +47,17 @@ export function isSupportedPhotoPath(pathOrName) {
   return SUPPORTED_EXTENSION_SET.has(getFileExtension(pathOrName));
 }
 
+export function isHeicPath(pathOrName) {
+  return HEIC_EXTENSION_SET.has(getFileExtension(pathOrName));
+}
+
+export function getFolderPath(relPath) {
+  if (typeof relPath !== 'string' || relPath.length === 0) return '';
+  const normalized = normalizeRelativePath(relPath);
+  const slashIndex = normalized.lastIndexOf('/');
+  return slashIndex >= 0 ? normalized.slice(0, slashIndex) : '';
+}
+
 export function createFingerprint(entry) {
   if (!entry || typeof entry !== 'object') {
     throw new TypeError(
@@ -64,6 +76,36 @@ export function createFingerprint(entry) {
     throw new TypeError('lastModified must be a non-negative finite number.');
   }
   return `${size}:${lastModified}`;
+}
+
+function encodeAlbumIdPrefix(albumId) {
+  if (typeof albumId !== 'string' || albumId.length === 0) {
+    throw new TypeError('albumId must be a non-empty string.');
+  }
+  return encodeURIComponent(albumId);
+}
+
+export function createThumbnailCacheKey({
+  albumId,
+  relPath,
+  size,
+  lastModified,
+}) {
+  const encodedAlbumId = encodeAlbumIdPrefix(albumId);
+  const normalizedPath = normalizeRelativePath(relPath);
+  if (!normalizedPath) {
+    throw new TypeError('relPath must be a non-empty relative path.');
+  }
+  const fingerprint = createFingerprint({ size, lastModified });
+  return `${encodedAlbumId}\u0000${normalizedPath}\u0000${fingerprint}`;
+}
+
+export function getThumbnailAlbumKeyRange(albumId) {
+  const encodedAlbumId = encodeAlbumIdPrefix(albumId);
+  return {
+    lower: `${encodedAlbumId}\u0000`,
+    upper: `${encodedAlbumId}\u0001`,
+  };
 }
 
 // Uses the global Web Crypto API (available in both browsers and Node) to avoid

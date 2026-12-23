@@ -7,7 +7,9 @@ import {
   sortPhotos,
 } from './core/filter.js';
 import { VIEWS } from './core/keymap.js';
+import { getFolderPath } from './core/keys.js';
 import { SIDECAR_FILENAME } from './core/schema.js';
+import { getGridVerticalTargetIndex } from './core/viewport.js';
 import { detectMissingCapabilities } from './io/capabilities.js';
 import {
   canReopenDirectoryHandle,
@@ -23,35 +25,37 @@ import {
 } from './io/directory.js';
 import { getRecentFolders } from './io/store.js';
 import { createSessionController } from './session-controller.js';
+import { createThumbnailController } from './thumbnail-controller.js';
+import { bindDropZone } from './ui/drop-zone.js';
+import { getAppElements } from './ui/elements.js';
 import { createFileTree } from './ui/file-tree.js';
-import { formatNumber } from './ui/format.js';
 import {
   EXPORT_DONE_BANNER_MESSAGE,
+  GRID_EMPTY_NO_FILES_MESSAGE,
+  GRID_EMPTY_NO_PHOTOS_MESSAGE,
   RECENT_FOLDER_READ_DENIED_MESSAGE,
   SIDECAR_CREATED_BANNER_MESSAGE,
-  STORAGE_ERROR_BANNER_MESSAGE,
-  UNEXPORTED_THRESHOLD_BANNER_MESSAGE,
   buildBackupFailedLandingMessage,
+  buildFolderOpenFailedMessage,
   buildImportBannerMessage,
-  buildResumeBannerMessage,
-  getFolderOpenErrorMessage,
-  getReadOnlyBannerMessage,
+  buildImportErrorBannerMessage,
+  formatFolderHeaderLabel,
+  formatThumbnailProgress,
+  getAlbumCandidateDialogOptions,
+  getOpenResultBannerOptions,
+  getRestoreBrowserDialogOptions,
+  getStorageErrorBannerOptions,
+  getUnexportedThresholdBannerOptions,
   getUnreadableSidecarDialogOptions,
-  getWriteErrorBannerMessage,
+  getWriteErrorBannerOptions,
 } from './ui/messages.js';
 import { bindPanelResizer, createInfoPanel } from './ui/panel.js';
 import { createRecentFoldersUI } from './ui/recent-folders.js';
+import { createScreenUI } from './ui/screens.js';
 import { bindShortcuts } from './ui/shortcuts.js';
 import { createStatusUI } from './ui/status.js';
+import { createStripGrid } from './ui/strip-grid.js';
 import { createViewer } from './ui/viewer.js';
-
-const RESUME_BANNER_DURATION_MS = 8000;
-
-function getFolderPath(relPath) {
-  if (!relPath) return '';
-  const slashIndex = relPath.lastIndexOf('/');
-  return slashIndex >= 0 ? relPath.slice(0, slashIndex) : '';
-}
 
 function getAncestorFolderPaths(relPath) {
   const folder = getFolderPath(relPath);
@@ -67,117 +71,33 @@ function getAncestorFolderPaths(relPath) {
 }
 
 function init() {
-  const el = {
-    body: document.body,
-    landingHeader: document.getElementById('landing-header'),
-    workspaceTopbar: document.getElementById('workspace-topbar'),
-    topbarFolderName: document.getElementById('topbar-folder-name'),
-    saveStatusPill: document.getElementById('save-status-pill'),
-    saveStatusPopover: document.getElementById('save-status-popover'),
-    popoverLocation: document.getElementById('popover-location'),
-    popoverReadOnlyRow: document.getElementById('popover-readonly-row'),
-    popoverReadOnly: document.getElementById('popover-readonly'),
-    popoverSavedAt: document.getElementById('popover-saved-at'),
-    popoverExportedAt: document.getElementById('popover-exported-at'),
-    popoverOrphansCount: document.getElementById('popover-orphans-count'),
-    popoverOrphansList: document.getElementById('popover-orphans-list'),
-    importRecordBtn: document.getElementById('import-record-btn'),
-    importRecordInput: document.getElementById('import-record-input'),
-    retryPermissionBtn: document.getElementById('retry-permission-btn'),
-    exportRecordBtn: document.getElementById('export-record-btn'),
-    changeFolderBtn: document.getElementById('change-folder-btn'),
-    statusBanner: document.getElementById('status-banner'),
-    statusBannerMessage: document.getElementById('status-banner-message'),
-    statusBannerActions: document.getElementById('status-banner-actions'),
-    statusBannerClose: document.getElementById('status-banner-close'),
-    confirmDialog: document.getElementById('confirm-dialog'),
-    confirmDialogTitle: document.getElementById('confirm-dialog-title'),
-    confirmDialogMessage: document.getElementById('confirm-dialog-message'),
-    confirmDialogDetails: document.getElementById('confirm-dialog-details'),
-    confirmDialogConfirm: document.getElementById('confirm-dialog-confirm'),
-    confirmDialogCancel: document.getElementById('confirm-dialog-cancel'),
-    landingScreen: document.getElementById('landing-screen'),
-    unsupportedNotice: document.getElementById('unsupported-notice'),
-    unsupportedList: document.getElementById('unsupported-list'),
-    landingActions: document.getElementById('landing-actions'),
-    openFolderBtn: document.getElementById('open-folder-btn'),
-    folderInput: document.getElementById('folder-input'),
-    dropZone: document.getElementById('drop-zone'),
-    noticePicker: document.getElementById('notice-picker'),
-    noticeWebkitdirectory: document.getElementById('notice-webkitdirectory'),
-    landingError: document.getElementById('landing-error'),
-    recentFoldersSection: document.getElementById('recent-folders-section'),
-    recentFoldersList: document.getElementById('recent-folders-list'),
-    loadingScreen: document.getElementById('loading-screen'),
-    loadingCounted: document.getElementById('loading-counted'),
-    loadingCounts: document.getElementById('loading-counts'),
-    loadingCancelBtn: document.getElementById('loading-cancel-btn'),
-    loadingIndeterminate: document.getElementById('loading-indeterminate'),
-    workspaceScreen: document.getElementById('workspace-screen'),
-    viewSingleBtn: document.getElementById('view-single-btn'),
-    viewFilesBtn: document.getElementById('view-files-btn'),
-    contextFolderPath: document.getElementById('context-folder-path'),
-    singleView: document.getElementById('single-view'),
-    stageImg: document.getElementById('stage-img'),
-    stageErrorCard: document.getElementById('stage-error-card'),
-    stageErrorKind: document.getElementById('stage-error-kind'),
-    stageErrorName: document.getElementById('stage-error-name'),
-    stageErrorReason: document.getElementById('stage-error-reason'),
-    stageEmptyCard: document.getElementById('stage-empty-card'),
-    stageEmptyMessage: document.getElementById('stage-empty-message'),
-    emptyOpenBtn: document.getElementById('empty-open-btn'),
-    stageCaption: document.getElementById('stage-caption'),
-    stageCaptionName: document.getElementById('stage-caption-name'),
-    stageCaptionCounter: document.getElementById('stage-caption-counter'),
-    stagePrevBtn: document.getElementById('stage-prev-btn'),
-    stageNextBtn: document.getElementById('stage-next-btn'),
-    fileTreeView: document.getElementById('file-tree-view'),
-    fileTreeScroll: document.getElementById('file-tree-scroll'),
-    fileTreeSpacer: document.getElementById('file-tree-spacer'),
-    fileTreeRows: document.getElementById('file-tree-rows'),
-    fileTreeEmpty: document.getElementById('file-tree-empty'),
-    panelResizer: document.getElementById('panel-resizer'),
-    panelRatingSection: document.getElementById('panel-rating-section'),
-    panelRatingGroup: document.getElementById('panel-rating-group'),
-    panelStarButtons: Array.from(
-      document.querySelectorAll('#panel-rating-group [data-rating]'),
-    ),
-    panelRatingValue: document.getElementById('panel-rating-value'),
-    panelRatingClear: document.getElementById('panel-rating-clear'),
-    panelNoteSection: document.getElementById('panel-note-section'),
-    panelNoteInput: document.getElementById('panel-note-input'),
-    panelEmpty: document.getElementById('panel-empty'),
-    panelDetails: document.getElementById('panel-details'),
-    panelNonPhotoNotice: document.getElementById('panel-non-photo-notice'),
-    panelName: document.getElementById('panel-name'),
-    panelSizeRow: document.getElementById('panel-size-row'),
-    panelSize: document.getElementById('panel-size'),
-    panelPath: document.getElementById('panel-path'),
-    panelResolutionRow: document.getElementById('panel-resolution-row'),
-    panelResolution: document.getElementById('panel-resolution'),
-    panelModifiedRow: document.getElementById('panel-modified-row'),
-    panelModified: document.getElementById('panel-modified'),
-    panelFolderSummaryRow: document.getElementById('panel-folder-summary-row'),
-    panelFolderSummary: document.getElementById('panel-folder-summary'),
-  };
+  const el = getAppElements();
+  const screens = createScreenUI({
+    bodyEl: el.body,
+    landingHeaderEl: el.landingHeader,
+    workspaceTopbarEl: el.workspaceTopbar,
+    landingScreenEl: el.landingScreen,
+    unsupportedNoticeEl: el.unsupportedNotice,
+    unsupportedListEl: el.unsupportedList,
+    landingActionsEl: el.landingActions,
+    noticePickerEl: el.noticePicker,
+    noticeWebkitdirectoryEl: el.noticeWebkitdirectory,
+    landingErrorEl: el.landingError,
+    loadingScreenEl: el.loadingScreen,
+    loadingCountedEl: el.loadingCounted,
+    loadingCountsEl: el.loadingCounts,
+    loadingIndeterminateEl: el.loadingIndeterminate,
+    workspaceScreenEl: el.workspaceScreen,
+  });
 
   const missingCapabilities = detectMissingCapabilities();
   if (missingCapabilities.length > 0) {
-    const fragment = document.createDocumentFragment();
-    for (const label of missingCapabilities) {
-      const li = document.createElement('li');
-      li.textContent = label;
-      fragment.append(li);
-    }
-    el.unsupportedList.replaceChildren(fragment);
-    el.unsupportedNotice.hidden = false;
-    el.landingActions.hidden = true;
+    screens.showUnsupportedCapabilities(missingCapabilities);
     return;
   }
 
   const useDirectoryPicker = supportsDirectoryPicker();
-  el.noticePicker.hidden = !useDirectoryPicker;
-  el.noticeWebkitdirectory.hidden = useDirectoryPicker;
+  screens.setPickerNoticeMode(useDirectoryPicker);
 
   const state = {
     screen: 'landing',
@@ -190,6 +110,7 @@ function init() {
     treeRows: [],
     collapsedFolders: new Set(),
     currentPhotoIndex: -1,
+    lastDirection: 1,
     selectedTreeRow: null,
     decodedResolutions: new Map(),
     scanAbortController: null,
@@ -244,40 +165,23 @@ function init() {
   });
 
   function showStorageErrorBanner() {
-    statusUI.showBanner({
-      message: STORAGE_ERROR_BANNER_MESSAGE,
-      tone: 'warning',
-    });
+    statusUI.showBanner(getStorageErrorBannerOptions());
   }
 
   function showUnexportedThresholdBanner() {
-    statusUI.showBanner({
-      message: UNEXPORTED_THRESHOLD_BANNER_MESSAGE,
-      tone: 'warning',
-      actions: [
-        {
-          label: '내보내기',
-          onClick: () => handleExport(),
-        },
-      ],
-    });
+    statusUI.showBanner(
+      getUnexportedThresholdBannerOptions({ onExport: () => handleExport() }),
+    );
   }
 
   function showWriteErrorBanner(writeError) {
-    statusUI.showBanner({
-      message: getWriteErrorBannerMessage(writeError),
-      tone: 'error',
-      actions: [
-        {
-          label: '다시 시도',
-          onClick: () => session.retryFolderWrite(),
-        },
-        {
-          label: '내보내기',
-          onClick: () => handleExport(),
-        },
-      ],
-    });
+    statusUI.showBanner(
+      getWriteErrorBannerOptions({
+        writeError,
+        onRetry: () => session.retryFolderWrite(),
+        onExport: () => handleExport(),
+      }),
+    );
   }
 
   function upsertSidecarEntry({ size, lastModified, getFile }) {
@@ -351,8 +255,72 @@ function init() {
           { readOnly: session.isReadOnly() },
         );
       }
+      stripGrid.refreshVisibleTiles();
       renderStatusSnapshot(session.getStatusSnapshot());
     },
+  });
+
+  function renderThumbnailProgress(progress) {
+    if (!progress || !progress.shouldShow || state.screen !== 'workspace') {
+      el.thumbnailProgress.hidden = true;
+      el.thumbnailProgress.textContent = '';
+      return;
+    }
+    el.thumbnailProgress.textContent = formatThumbnailProgress(progress);
+    el.thumbnailProgress.hidden = false;
+  }
+
+  const thumbnails = createThumbnailController({
+    onThumbnailUpdated: (relPath) => {
+      if (state.screen === 'workspace') {
+        stripGrid.updateTile(relPath);
+      }
+    },
+    onProgressChange: renderThumbnailProgress,
+  });
+
+  const stripGrid = createStripGrid({
+    filmstripEl: el.filmstrip,
+    filmstripScrollEl: el.filmstripScroll,
+    filmstripSpacerEl: el.filmstripSpacer,
+    filmstripTilesEl: el.filmstripTiles,
+    gridViewEl: el.gridView,
+    gridFolderHeaderEl: el.gridFolderHeader,
+    gridScrollEl: el.gridScroll,
+    gridSpacerEl: el.gridSpacer,
+    gridTilesEl: el.gridTiles,
+    gridEmptyEl: el.gridEmpty,
+    gridSizeSwitchEl: el.gridSizeSwitch,
+    gridSizeSBtnEl: el.gridSizeSBtn,
+    gridSizeMBtnEl: el.gridSizeMBtn,
+    getReview: (relPath) => session.getPhotoReview(relPath),
+    getThumbnailState: (relPath) => thumbnails.getThumbnailState(relPath),
+    markThumbnailUsed: (relPath) => thumbnails.markThumbnailUsed(relPath),
+    onSelectPhoto: (index) => goToPhotoIndex(index),
+    onOpenPhoto: (index) => {
+      goToPhotoIndex(index);
+      setView(VIEWS.SINGLE, { focusContent: true });
+    },
+    onViewportChange: ({
+      visibleStart,
+      visibleEnd,
+      renderedPaths,
+      visiblePaths,
+      itemsPerScreen,
+    }) => {
+      thumbnails.syncViewport({
+        renderedPaths,
+        visiblePaths,
+        itemsPerScreen,
+      });
+      thumbnails.updateContext({
+        anchorIndex: Math.max(0, state.currentPhotoIndex),
+        direction: state.lastDirection,
+        visibleStart,
+        visibleEnd,
+      });
+    },
+    onReturnFocusToStage: () => viewer.focusStage(),
   });
 
   const panel = createInfoPanel({
@@ -435,13 +403,15 @@ function init() {
   function focusActiveView() {
     if (state.view === VIEWS.SINGLE) {
       viewer.focusStage();
+    } else if (state.view === VIEWS.GRID) {
+      stripGrid.focusGrid();
     } else {
       fileTree.focus();
     }
   }
 
   function getActivePhoto() {
-    if (state.view === VIEWS.SINGLE) {
+    if (state.view === VIEWS.SINGLE || state.view === VIEWS.GRID) {
       return state.photos[state.currentPhotoIndex] ?? null;
     }
     if (state.selectedTreeRow?.kind === FILE_TREE_ROW_KINDS.PHOTO) {
@@ -470,116 +440,49 @@ function init() {
   }
 
   function showOpenResultBanner(openResult) {
-    if (openResult.readOnlyReason) {
-      statusUI.showBanner({
-        message: getReadOnlyBannerMessage(openResult.readOnlyReason),
-      });
-      return;
+    const bannerOptions = getOpenResultBannerOptions(openResult, {
+      hasPhotos: state.photos.length > 0,
+      onExport: () => handleExport(),
+      onJumpToFirstUnrated: () => {
+        const idx = session.getFirstUnratedIndex(state.photos);
+        if (idx >= 0) goToPhotoIndex(idx);
+      },
+      onJumpToFirst: () => goToPhotoIndex(0),
+    });
+    if (bannerOptions) {
+      statusUI.showBanner(bannerOptions);
     }
-
-    if (openResult.storageError) {
-      showStorageErrorBanner();
-      return;
-    }
-
-    if (openResult.loadedRatedCount > 0) {
-      statusUI.showBanner({
-        message: buildResumeBannerMessage({
-          loadedRatedCount: openResult.loadedRatedCount,
-          resumedFromLastPath: openResult.resumedFromLastPath,
-          mergeSummary: openResult.mergeSummary,
-          reconnectedCount: openResult.reconnectedCount,
-          orphanCount: openResult.orphanCount,
-        }),
-        autoDismissMs: RESUME_BANNER_DURATION_MS,
-        actions: [
-          {
-            label: '미평가 첫 사진',
-            disabled: openResult.firstUnratedIndex < 0,
-            onClick: () => {
-              const idx = session.getFirstUnratedIndex(state.photos);
-              if (idx >= 0) {
-                goToPhotoIndex(idx);
-              }
-            },
-          },
-          {
-            label: '처음부터',
-            disabled: state.photos.length === 0,
-            onClick: () => {
-              goToPhotoIndex(0);
-            },
-          },
-        ],
-      });
-      return;
-    }
-
-    if (openResult.reconnectedCount > 0 || openResult.orphanCount > 0) {
-      statusUI.showBanner({
-        message: buildResumeBannerMessage({
-          loadedRatedCount: 0,
-          resumedFromLastPath: false,
-          mergeSummary: openResult.mergeSummary,
-          reconnectedCount: openResult.reconnectedCount,
-          orphanCount: openResult.orphanCount,
-        }),
-        autoDismissMs: RESUME_BANNER_DURATION_MS,
-      });
-      return;
-    }
-
-    if (openResult.crossedWarningOnOpen) {
-      showUnexportedThresholdBanner();
-    }
-  }
-
-  function showLandingError(message) {
-    if (!message) {
-      el.landingError.hidden = true;
-      el.landingError.textContent = '';
-      return;
-    }
-    el.landingError.textContent = message;
-    el.landingError.hidden = false;
   }
 
   function setScreen(nextScreen) {
     state.screen = nextScreen;
-    const isWorkspace = nextScreen === 'workspace';
-    el.body.classList.toggle('is-workspace', isWorkspace);
-    el.landingHeader.hidden = isWorkspace;
-    el.workspaceTopbar.hidden = !isWorkspace;
-    el.landingScreen.hidden = nextScreen !== 'landing';
-    el.loadingScreen.hidden = nextScreen !== 'loading';
-    el.workspaceScreen.hidden = !isWorkspace;
-    if (!isWorkspace) {
+    screens.applyScreen(nextScreen);
+    if (nextScreen !== 'workspace') {
       statusUI.hideBanner();
       statusUI.closePopover();
     }
   }
 
   function showCountedLoading() {
-    el.loadingCounts.textContent = '파일 0개 · 사진 0장';
-    el.loadingCounted.hidden = false;
-    el.loadingIndeterminate.hidden = true;
+    screens.showCountedLoading();
     setScreen('loading');
   }
 
   function showIndeterminateLoading() {
-    el.loadingCounted.hidden = true;
-    el.loadingIndeterminate.hidden = false;
+    screens.showIndeterminateLoading();
     setScreen('loading');
   }
 
-  function updateLoadingCounts({ totalFiles, photoCount }) {
-    el.loadingCounts.textContent = `파일 ${formatNumber(totalFiles)}개 · 사진 ${formatNumber(photoCount)}장`;
-  }
-
   function updateContextFolderPath(folderPath) {
-    const label = folderPath ? folderPath : `${state.rootName} (최상위)`;
+    const label = formatFolderHeaderLabel(folderPath, state.rootName);
     el.contextFolderPath.textContent = label;
     el.contextFolderPath.title = folderPath || state.rootName;
+  }
+
+  function getEmptyPhotoMessage() {
+    return state.entries.length === 0
+      ? GRID_EMPTY_NO_FILES_MESSAGE
+      : GRID_EMPTY_NO_PHOTOS_MESSAGE;
   }
 
   function showPhotoContext(photo) {
@@ -594,18 +497,19 @@ function init() {
 
   function updateViewButtons() {
     const isSingle = state.view === VIEWS.SINGLE;
+    const isGrid = state.view === VIEWS.GRID;
+    const isFiles = state.view === VIEWS.FILES;
     el.viewSingleBtn.classList.toggle('is-active', isSingle);
     el.viewSingleBtn.setAttribute('aria-pressed', isSingle ? 'true' : 'false');
-    el.viewFilesBtn.classList.toggle('is-active', !isSingle);
-    el.viewFilesBtn.setAttribute('aria-pressed', isSingle ? 'false' : 'true');
+    el.viewGridBtn.classList.toggle('is-active', isGrid);
+    el.viewGridBtn.setAttribute('aria-pressed', isGrid ? 'true' : 'false');
+    el.viewFilesBtn.classList.toggle('is-active', isFiles);
+    el.viewFilesBtn.setAttribute('aria-pressed', isFiles ? 'true' : 'false');
   }
 
   function showCurrentPhoto() {
     if (state.photos.length === 0) {
-      const message =
-        state.entries.length === 0
-          ? '이 폴더에는 파일이 없습니다.'
-          : '이 폴더에는 지원하는 사진 파일이 없습니다.';
+      const message = getEmptyPhotoMessage();
       viewer.showEmpty(message);
       updateContextFolderPath('');
       panel.showEmpty(message);
@@ -624,8 +528,15 @@ function init() {
     panel.flushNote();
 
     const clamped = Math.max(0, Math.min(state.photos.length - 1, nextIndex));
-    if (clamped === state.currentPhotoIndex && state.view === VIEWS.SINGLE) {
+    if (
+      clamped === state.currentPhotoIndex &&
+      (state.view === VIEWS.SINGLE || state.view === VIEWS.GRID)
+    ) {
       return;
+    }
+
+    if (clamped !== state.currentPhotoIndex) {
+      state.lastDirection = clamped > state.currentPhotoIndex ? 1 : -1;
     }
     state.currentPhotoIndex = clamped;
     const photo = state.photos[clamped];
@@ -633,10 +544,19 @@ function init() {
 
     if (state.view === VIEWS.SINGLE) {
       showCurrentPhoto();
+      stripGrid.setCurrentIndex(clamped);
+    } else if (state.view === VIEWS.GRID) {
+      stripGrid.setCurrentIndex(clamped);
+      showPhotoContext(photo);
     } else {
       syncTreeToPhoto(photo.relPath);
       showPhotoContext(photo);
     }
+
+    thumbnails.updateContext({
+      anchorIndex: clamped,
+      direction: state.lastDirection,
+    });
   }
 
   function goToAdjacentFolder(direction) {
@@ -709,7 +629,17 @@ function init() {
     if (row.kind === FILE_TREE_ROW_KINDS.PHOTO) {
       const idx = state.photoIndexByPath.get(row.relPath);
       if (idx !== undefined) {
+        if (idx !== state.currentPhotoIndex) {
+          state.lastDirection = idx > state.currentPhotoIndex ? 1 : -1;
+        }
         state.currentPhotoIndex = idx;
+        stripGrid.setCurrentIndex(idx, { scrollIntoView: false });
+        thumbnails.updateContext({
+          anchorIndex: idx,
+          direction: state.lastDirection,
+          visibleStart: idx,
+          visibleEnd: idx + 1,
+        });
       }
       session.updateLastPath(row.relPath);
       showPhotoContext(row.entry);
@@ -747,9 +677,14 @@ function init() {
     panel.flushNote();
     state.view = nextView;
     const isSingle = nextView === VIEWS.SINGLE;
-    el.singleView.hidden = !isSingle;
-    el.fileTreeView.hidden = isSingle;
+    const isGrid = nextView === VIEWS.GRID;
+    const isFiles = nextView === VIEWS.FILES;
+
+    el.singlePane.hidden = !isSingle;
+    el.gridView.hidden = !isGrid;
+    el.fileTreeView.hidden = !isFiles;
     updateViewButtons();
+    stripGrid.setView(nextView);
 
     if (isSingle) {
       showCurrentPhoto();
@@ -758,6 +693,28 @@ function init() {
       }
       return;
     }
+
+    if (isGrid) {
+      const activePhoto = state.photos[state.currentPhotoIndex];
+      if (activePhoto) {
+        showPhotoContext(activePhoto);
+      } else {
+        panel.showEmpty(getEmptyPhotoMessage());
+        updateContextFolderPath('');
+      }
+      if (focusContent) {
+        stripGrid.focusGrid();
+      }
+      return;
+    }
+
+    const anchor = Math.max(0, state.currentPhotoIndex);
+    thumbnails.updateContext({
+      anchorIndex: anchor,
+      direction: state.lastDirection,
+      visibleStart: anchor,
+      visibleEnd: Math.min(state.photos.length, anchor + 1),
+    });
 
     fileTree.refresh();
     const activePhoto = state.photos[state.currentPhotoIndex];
@@ -769,7 +726,7 @@ function init() {
       fileTree.setSelectedPath(selected.path, { scrollIntoView: true });
       handleSelectTreeRow(selected);
     } else {
-      panel.showEmpty('이 폴더에는 파일이 없습니다.');
+      panel.showEmpty(GRID_EMPTY_NO_FILES_MESSAGE);
       updateContextFolderPath('');
     }
 
@@ -790,6 +747,7 @@ function init() {
         readOnly: session.isReadOnly(),
       },
     );
+    stripGrid.updateTile(photo.relPath);
     applyEditStatus(result);
   }
 
@@ -801,6 +759,7 @@ function init() {
     if (!photo) return;
 
     const result = session.updateNote(photo, note);
+    stripGrid.updateTile(photo.relPath);
     applyEditStatus(result);
   }
 
@@ -832,7 +791,7 @@ function init() {
     const result = await session.importRecordFile(file, state.photos);
     if (!result.ok) {
       statusUI.showBanner({
-        message: `가져온 파일을 읽을 수 없습니다: ${result.message}`,
+        message: buildImportErrorBannerMessage(result.message),
         tone: 'warning',
       });
       return;
@@ -846,6 +805,7 @@ function init() {
         { readOnly: session.isReadOnly() },
       );
     }
+    stripGrid.refreshVisibleTiles();
 
     if (!result.persisted) {
       renderStatusSnapshot(result.statusSnapshot);
@@ -877,24 +837,10 @@ function init() {
         statusUI.openDialog(
           getUnreadableSidecarDialogOptions({ message, canWriteSidecar }),
         ),
-      askAlbumCandidate: ({ folderName, matchedCount }) =>
-        statusUI.openDialog({
-          title: '이전 앨범 기록과 일치하는 사진이 있습니다',
-          message: `'${folderName}' 기록과 사진 ${formatNumber(matchedCount)}장이 일치합니다.`,
-          details:
-            '이전 기록으로 이어서 작업하거나 새 앨범으로 시작할 수 있습니다.',
-          confirmLabel: '이 기록으로 잇기',
-          cancelLabel: '새 앨범으로 시작',
-        }),
-      askRestoreBrowser: ({ count }) =>
-        statusUI.openDialog({
-          title: '기록 파일이 없습니다',
-          message: `기록 파일이 없습니다. 이 브라우저에 보관된 ${formatNumber(count)}건을 복원할까요?`,
-          details:
-            '새로 시작하면 이 브라우저에 보관된 이 앨범의 기록을 비우고 시작합니다.',
-          confirmLabel: '복원',
-          cancelLabel: '새로 시작',
-        }),
+      askAlbumCandidate: (candidate) =>
+        statusUI.openDialog(getAlbumCandidateDialogOptions(candidate)),
+      askRestoreBrowser: (info) =>
+        statusUI.openDialog(getRestoreBrowserDialogOptions(info)),
     });
 
     if (token !== state.openToken) return;
@@ -934,10 +880,13 @@ function init() {
     state.decodedResolutions.clear();
     state.selectedTreeRow = null;
     state.currentPhotoIndex = openResult.initialIndex;
+    state.lastDirection = 1;
 
     el.topbarFolderName.textContent = state.rootName;
     el.topbarFolderName.title = state.rootName;
 
+    thumbnails.reset();
+    stripGrid.reset();
     fileTree.reset();
     fileTree.setRows(
       state.treeRows,
@@ -949,6 +898,25 @@ function init() {
     statusUI.reset();
     renderStatusSnapshot(openResult.statusSnapshot);
     setScreen('workspace');
+
+    const initialAnchor = Math.max(0, state.currentPhotoIndex);
+    thumbnails.startSession({
+      albumId: session.getAlbumId(),
+      photos: state.photos,
+      context: {
+        anchorIndex: initialAnchor,
+        direction: 1,
+        visibleStart: initialAnchor,
+        visibleEnd: Math.min(state.photos.length, initialAnchor + 1),
+      },
+    });
+
+    stripGrid.setPhotos({
+      photos: state.photos,
+      rootName: state.rootName,
+      currentIndex: state.currentPhotoIndex,
+      emptyMessage: getEmptyPhotoMessage(),
+    });
 
     if (state.entries.length > 0 && state.photos.length === 0) {
       setView(VIEWS.FILES, { focusContent: true });
@@ -975,7 +943,7 @@ function init() {
   }
 
   async function reopenRecentFolder(item) {
-    showLandingError('');
+    screens.showLandingError('');
     const handle = item?.directoryHandle;
     if (!handle) {
       await triggerOpenFolderPicker();
@@ -985,14 +953,13 @@ function init() {
     try {
       const permission = await requestReopenDirectoryPermission(handle);
       if (permission === 'denied') {
-        showLandingError(RECENT_FOLDER_READ_DENIED_MESSAGE);
+        screens.showLandingError(RECENT_FOLDER_READ_DENIED_MESSAGE);
         return;
       }
 
       await runCountedScan((options) => scanDirectoryHandle(handle, options));
     } catch (error) {
-      const reason = getFolderOpenErrorMessage(error);
-      showLandingError(`폴더를 열지 못했습니다: ${reason}`);
+      screens.showLandingError(buildFolderOpenFailedMessage(error));
     }
   }
 
@@ -1005,11 +972,14 @@ function init() {
 
     panel.flushNote();
     const closePromise = session.closeSession();
+    thumbnails.reset();
+    stripGrid.reset();
     statusUI.reset();
     viewer.reset();
     fileTree.reset();
     panel.showEmpty();
 
+    state.view = VIEWS.SINGLE;
     state.rootName = '';
     state.entries = [];
     state.photos = [];
@@ -1018,12 +988,18 @@ function init() {
     state.treeRows = [];
     state.collapsedFolders.clear();
     state.currentPhotoIndex = -1;
+    state.lastDirection = 1;
     state.selectedTreeRow = null;
     state.decodedResolutions.clear();
 
+    el.singlePane.hidden = false;
+    el.gridView.hidden = true;
+    el.fileTreeView.hidden = true;
+    updateViewButtons();
+
     el.folderInput.value = '';
     setScreen('landing');
-    showLandingError(errorMessage);
+    screens.showLandingError(errorMessage);
     el.openFolderBtn.focus({ preventScroll: true });
 
     void closePromise.then(() => {
@@ -1034,7 +1010,7 @@ function init() {
   }
 
   async function runCountedScan(scanFn) {
-    showLandingError('');
+    screens.showLandingError('');
     const controller = new AbortController();
     state.scanAbortController = controller;
     showCountedLoading();
@@ -1042,7 +1018,7 @@ function init() {
     try {
       const result = await scanFn({
         signal: controller.signal,
-        onProgress: updateLoadingCounts,
+        onProgress: screens.updateLoadingCounts,
       });
       if (state.scanAbortController !== controller) return;
       state.scanAbortController = null;
@@ -1055,13 +1031,12 @@ function init() {
         returnToLanding();
         return;
       }
-      const reason = getFolderOpenErrorMessage(error);
-      returnToLanding(`폴더를 열지 못했습니다: ${reason}`);
+      returnToLanding(buildFolderOpenFailedMessage(error));
     }
   }
 
   async function triggerOpenFolderPicker() {
-    showLandingError('');
+    screens.showLandingError('');
 
     if (useDirectoryPicker) {
       try {
@@ -1071,11 +1046,9 @@ function init() {
           scanDirectoryHandle(picked.handle, options),
         );
       } catch (error) {
-        const reason = getFolderOpenErrorMessage(
-          error,
-          '폴더를 선택할 수 없습니다.',
+        screens.showLandingError(
+          buildFolderOpenFailedMessage(error, '폴더를 선택할 수 없습니다.'),
         );
-        showLandingError(`폴더를 열지 못했습니다: ${reason}`);
       }
       return;
     }
@@ -1111,18 +1084,20 @@ function init() {
       try {
         const result = readDirectoryFileList(files);
         void loadDirectoryResult(result).catch((error) => {
-          const reason = getFolderOpenErrorMessage(
-            error,
-            '폴더 목록을 읽는 중 오류가 발생했습니다.',
+          returnToLanding(
+            buildFolderOpenFailedMessage(
+              error,
+              '폴더 목록을 읽는 중 오류가 발생했습니다.',
+            ),
           );
-          returnToLanding(`폴더를 열지 못했습니다: ${reason}`);
         });
       } catch (error) {
-        const reason = getFolderOpenErrorMessage(
-          error,
-          '폴더 목록을 읽는 중 오류가 발생했습니다.',
+        returnToLanding(
+          buildFolderOpenFailedMessage(
+            error,
+            '폴더 목록을 읽는 중 오류가 발생했습니다.',
+          ),
         );
-        returnToLanding(`폴더를 열지 못했습니다: ${reason}`);
       }
     });
   });
@@ -1144,49 +1119,22 @@ function init() {
     setView(VIEWS.SINGLE, { focusContent: fromPointer });
   });
 
+  el.viewGridBtn.addEventListener('click', (event) => {
+    const fromPointer = event.detail > 0;
+    setView(VIEWS.GRID, { focusContent: fromPointer });
+  });
+
   el.viewFilesBtn.addEventListener('click', (event) => {
     const fromPointer = event.detail > 0;
     setView(VIEWS.FILES, { focusContent: fromPointer });
   });
 
-  // Prevent accidental browser file navigation on drops across all screens.
-  window.addEventListener('dragover', (event) => {
-    event.preventDefault();
-  });
-
-  window.addEventListener('drop', (event) => {
-    event.preventDefault();
-  });
-
-  let dragDepth = 0;
-
-  el.dropZone.addEventListener('dragenter', (event) => {
-    event.preventDefault();
-    dragDepth += 1;
-    el.dropZone.classList.add('is-dragover');
-  });
-
-  el.dropZone.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'copy';
-    }
-  });
-
-  el.dropZone.addEventListener('dragleave', () => {
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) {
-      el.dropZone.classList.remove('is-dragover');
-    }
-  });
-
-  el.dropZone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    dragDepth = 0;
-    el.dropZone.classList.remove('is-dragover');
-
-    const dropSource = extractDropSource(event.dataTransfer);
-    void runCountedScan((options) => scanDropSource(dropSource, options));
+  bindDropZone({
+    dropZoneEl: el.dropZone,
+    onDrop: (dataTransfer) => {
+      const dropSource = extractDropSource(dataTransfer);
+      void runCountedScan((options) => scanDropSource(dropSource, options));
+    },
   });
 
   bindShortcuts({
@@ -1198,20 +1146,56 @@ function init() {
     hasPhotos: () => state.photos.length > 0,
     canEditActivePhoto,
     canOpenSelectedPhoto: () => {
+      if (state.view === VIEWS.GRID) {
+        return (
+          state.photos.length > 0 &&
+          state.currentPhotoIndex >= 0 &&
+          state.currentPhotoIndex < state.photos.length
+        );
+      }
       const selected = fileTree.getSelectedRow();
       return Boolean(selected && selected.kind === FILE_TREE_ROW_KINDS.PHOTO);
     },
     onPrevPhoto: () => goToPhotoIndex(state.currentPhotoIndex - 1),
     onNextPhoto: () => goToPhotoIndex(state.currentPhotoIndex + 1),
+    onGridPrevRow: () => {
+      const target = getGridVerticalTargetIndex({
+        currentIndex: state.currentPhotoIndex,
+        columns: stripGrid.getGridColumns(),
+        totalCount: state.photos.length,
+        deltaRows: -1,
+      });
+      if (target >= 0) goToPhotoIndex(target);
+    },
+    onGridNextRow: () => {
+      const target = getGridVerticalTargetIndex({
+        currentIndex: state.currentPhotoIndex,
+        columns: stripGrid.getGridColumns(),
+        totalCount: state.photos.length,
+        deltaRows: 1,
+      });
+      if (target >= 0) goToPhotoIndex(target);
+    },
     onFirstPhoto: () => goToPhotoIndex(0),
     onLastPhoto: () => goToPhotoIndex(state.photos.length - 1),
     onPrevFolder: () => goToAdjacentFolder(-1),
     onNextFolder: () => goToAdjacentFolder(1),
+    onToggleGridView: () =>
+      setView(state.view === VIEWS.GRID ? VIEWS.SINGLE : VIEWS.GRID, {
+        focusContent: true,
+      }),
     onToggleFilesView: () =>
       setView(state.view === VIEWS.FILES ? VIEWS.SINGLE : VIEWS.FILES, {
         focusContent: true,
       }),
     onOpenSingleView: () => {
+      if (state.view === VIEWS.GRID) {
+        const current = state.photos[state.currentPhotoIndex];
+        if (current) {
+          openPhotoInSingleView(current.relPath);
+        }
+        return;
+      }
       const selected = fileTree.getSelectedRow();
       if (selected && selected.kind === FILE_TREE_ROW_KINDS.PHOTO) {
         openPhotoInSingleView(selected.relPath);
@@ -1259,6 +1243,7 @@ function init() {
   });
 
   window.addEventListener('pagehide', () => {
+    thumbnails.reset();
     if (!session.hasActiveSession()) return;
     panel.flushNote();
     session.closeSession();

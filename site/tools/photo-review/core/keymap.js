@@ -7,6 +7,8 @@ export const VIEWS = Object.freeze({
 export const ACTIONS = Object.freeze({
   PREV_PHOTO: 'prev-photo',
   NEXT_PHOTO: 'next-photo',
+  GRID_PREV_ROW: 'grid-prev-row',
+  GRID_NEXT_ROW: 'grid-next-row',
   FIRST_PHOTO: 'first-photo',
   LAST_PHOTO: 'last-photo',
   PREV_FOLDER: 'prev-folder',
@@ -133,10 +135,12 @@ export function resolveKeyAction(event, context = {}) {
     return shiftKey ? ACTIONS.PAN_RIGHT : ACTIONS.NEXT_PHOTO;
   }
   if (code === 'ArrowUp' || key === 'ArrowUp') {
-    return shiftKey ? ACTIONS.PAN_UP : null;
+    if (shiftKey) return ACTIONS.PAN_UP;
+    return view === VIEWS.GRID ? ACTIONS.GRID_PREV_ROW : null;
   }
   if (code === 'ArrowDown' || key === 'ArrowDown') {
-    return shiftKey ? ACTIONS.PAN_DOWN : null;
+    if (shiftKey) return ACTIONS.PAN_DOWN;
+    return view === VIEWS.GRID ? ACTIONS.GRID_NEXT_ROW : null;
   }
   if ((code === 'Home' || key === 'Home') && !shiftKey) {
     return ACTIONS.FIRST_PHOTO;

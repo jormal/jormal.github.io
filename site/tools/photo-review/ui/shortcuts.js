@@ -37,10 +37,13 @@ export function bindShortcuts({
   canOpenSelectedPhoto,
   onPrevPhoto,
   onNextPhoto,
+  onGridPrevRow,
+  onGridNextRow,
   onFirstPhoto,
   onLastPhoto,
   onPrevFolder,
   onNextFolder,
+  onToggleGridView,
   onToggleFilesView,
   onOpenSingleView,
   onRate,
@@ -107,6 +110,16 @@ export function bindShortcuts({
         event.preventDefault();
         onNextPhoto?.();
         break;
+      case ACTIONS.GRID_PREV_ROW:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onGridPrevRow?.();
+        break;
+      case ACTIONS.GRID_NEXT_ROW:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onGridNextRow?.();
+        break;
       case ACTIONS.FIRST_PHOTO:
         if (!hasPhotos()) return;
         event.preventDefault();
@@ -127,12 +140,19 @@ export function bindShortcuts({
         event.preventDefault();
         onNextFolder?.();
         break;
+      case ACTIONS.TOGGLE_GRID_VIEW:
+        event.preventDefault();
+        onToggleGridView?.();
+        break;
       case ACTIONS.TOGGLE_FILES_VIEW:
         event.preventDefault();
         onToggleFilesView?.();
         break;
       case ACTIONS.OPEN_SINGLE_VIEW:
-        if (view === VIEWS.FILES && canOpenSelectedPhoto()) {
+        if (
+          (view === VIEWS.FILES || view === VIEWS.GRID) &&
+          canOpenSelectedPhoto()
+        ) {
           event.preventDefault();
           onOpenSingleView?.();
         }

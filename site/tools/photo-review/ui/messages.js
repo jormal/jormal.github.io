@@ -1,4 +1,4 @@
-import { SIDECAR_FILENAME } from '../core/schema.js';
+import { SIDECAR_FILENAME, isValidRating } from '../core/schema.js';
 import {
   READ_ONLY_REASONS,
   SAVE_STATUSES,
@@ -6,10 +6,13 @@ import {
 } from '../core/status.js';
 import { formatNumber, formatTimeHourMinute } from './format.js';
 
+export const GRID_EMPTY_NO_FILES_MESSAGE = '이 폴더에는 파일이 없습니다.';
+export const GRID_EMPTY_NO_PHOTOS_MESSAGE =
+  '이 폴더에는 지원하는 사진 파일이 없습니다.';
 export const SIDECAR_CREATED_BANNER_MESSAGE = `이 폴더에 ${SIDECAR_FILENAME}을 만들었습니다. 별점과 메모가 이 파일에 저장됩니다.`;
-export const STORAGE_ERROR_BANNER_MESSAGE =
+const STORAGE_ERROR_BANNER_MESSAGE =
   '이 브라우저에 저장하지 못했습니다. 내보내기로 파일에 남겨 주세요.';
-export const UNEXPORTED_THRESHOLD_BANNER_MESSAGE =
+const UNEXPORTED_THRESHOLD_BANNER_MESSAGE =
   '내보내지 않은 변경이 100건을 넘었습니다. 내보내기로 파일에 남겨 주세요.';
 export const EXPORT_DONE_BANNER_MESSAGE = `내려받은 ${SIDECAR_FILENAME}을 사진 폴더 맨 위에 넣어 주세요.`;
 export const RECENT_FOLDER_READ_DENIED_MESSAGE =
@@ -26,7 +29,7 @@ export function getReadOnlyReasonText(reason) {
   return READ_ONLY_REASON_TEXT[reason] ?? '';
 }
 
-export function getReadOnlyBannerMessage(reason) {
+function getReadOnlyBannerMessage(reason) {
   const reasonText = getReadOnlyReasonText(reason);
   if (!reasonText) {
     return '읽기 전용으로 열었습니다.';
@@ -72,7 +75,7 @@ export function getSaveLocationText(statusInfo, details = {}) {
   }
 }
 
-export function getWriteErrorBannerMessage({ code, detail = '' } = {}) {
+function getWriteErrorBannerMessage({ code, detail = '' } = {}) {
   switch (code) {
     case WRITE_ERROR_CODES.FUTURE_VERSION:
       return `폴더의 ${SIDECAR_FILENAME}이 상위 버전이어서 덮어쓰지 않았습니다. 변경은 이 브라우저에 남아 있습니다.`;
@@ -111,13 +114,34 @@ export function getUnreadableSidecarDialogOptions({
   };
 }
 
+export function getAlbumCandidateDialogOptions({ folderName, matchedCount }) {
+  return {
+    title: '이전 앨범 기록과 일치하는 사진이 있습니다',
+    message: `'${folderName}' 기록과 사진 ${formatNumber(matchedCount)}장이 일치합니다.`,
+    details: '이전 기록으로 이어서 작업하거나 새 앨범으로 시작할 수 있습니다.',
+    confirmLabel: '이 기록으로 잇기',
+    cancelLabel: '새 앨범으로 시작',
+  };
+}
+
+export function getRestoreBrowserDialogOptions({ count }) {
+  return {
+    title: '기록 파일이 없습니다',
+    message: `기록 파일이 없습니다. 이 브라우저에 보관된 ${formatNumber(count)}건을 복원할까요?`,
+    details:
+      '새로 시작하면 이 브라우저에 보관된 이 앨범의 기록을 비우고 시작합니다.',
+    confirmLabel: '복원',
+    cancelLabel: '새로 시작',
+  };
+}
+
 export function buildBackupFailedLandingMessage(reason) {
   return reason
     ? `기존 기록 파일을 다른 이름으로 보존하지 못해 열기를 중단했습니다: ${reason}`
     : '기존 기록 파일을 다른 이름으로 보존하지 못해 열기를 중단했습니다.';
 }
 
-export function getFolderOpenErrorMessage(
+function getFolderOpenErrorMessage(
   error,
   fallback = '폴더를 읽는 중 오류가 발생했습니다.',
 ) {
@@ -131,6 +155,18 @@ export function getFolderOpenErrorMessage(
     return '폴더 접근 권한이 거부되었습니다.';
   }
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+export function buildFolderOpenFailedMessage(error, fallback) {
+  return `폴더를 열지 못했습니다: ${getFolderOpenErrorMessage(error, fallback)}`;
+}
+
+export function buildImportErrorBannerMessage(message) {
+  return `가져온 파일을 읽을 수 없습니다: ${message}`;
+}
+
+export function formatLoadingCounts({ totalFiles, photoCount }) {
+  return `파일 ${formatNumber(totalFiles)}개 · 사진 ${formatNumber(photoCount)}장`;
 }
 
 function appendReconcileMessages(parts, { reconnectedCount, orphanCount }) {
@@ -147,7 +183,7 @@ function appendReconcileMessages(parts, { reconnectedCount, orphanCount }) {
   }
 }
 
-export function buildResumeBannerMessage({
+function buildResumeBannerMessage({
   loadedRatedCount,
   resumedFromLastPath,
   mergeSummary,
@@ -202,4 +238,114 @@ export function buildImportBannerMessage({
 
   appendReconcileMessages(parts, { reconnectedCount, orphanCount });
   return parts.join(' ');
+}
+
+const RESUME_BANNER_DURATION_MS = 8000;
+
+export function getStorageErrorBannerOptions() {
+  return {
+    message: STORAGE_ERROR_BANNER_MESSAGE,
+    tone: 'warning',
+  };
+}
+
+export function getUnexportedThresholdBannerOptions({ onExport } = {}) {
+  return {
+    message: UNEXPORTED_THRESHOLD_BANNER_MESSAGE,
+    tone: 'warning',
+    actions: [{ label: '내보내기', onClick: onExport }],
+  };
+}
+
+export function getWriteErrorBannerOptions({
+  writeError,
+  onRetry,
+  onExport,
+} = {}) {
+  return {
+    message: getWriteErrorBannerMessage(writeError),
+    tone: 'error',
+    actions: [
+      { label: '다시 시도', onClick: onRetry },
+      { label: '내보내기', onClick: onExport },
+    ],
+  };
+}
+
+export function getOpenResultBannerOptions(
+  openResult,
+  { hasPhotos = false, onExport, onJumpToFirstUnrated, onJumpToFirst } = {},
+) {
+  if (openResult.readOnlyReason) {
+    return { message: getReadOnlyBannerMessage(openResult.readOnlyReason) };
+  }
+
+  if (openResult.storageError) {
+    return getStorageErrorBannerOptions();
+  }
+
+  if (openResult.loadedRatedCount > 0) {
+    return {
+      message: buildResumeBannerMessage({
+        loadedRatedCount: openResult.loadedRatedCount,
+        resumedFromLastPath: openResult.resumedFromLastPath,
+        mergeSummary: openResult.mergeSummary,
+        reconnectedCount: openResult.reconnectedCount,
+        orphanCount: openResult.orphanCount,
+      }),
+      autoDismissMs: RESUME_BANNER_DURATION_MS,
+      actions: [
+        {
+          label: '미평가 첫 사진',
+          disabled: openResult.firstUnratedIndex < 0,
+          onClick: onJumpToFirstUnrated,
+        },
+        {
+          label: '처음부터',
+          disabled: !hasPhotos,
+          onClick: onJumpToFirst,
+        },
+      ],
+    };
+  }
+
+  if (openResult.reconnectedCount > 0 || openResult.orphanCount > 0) {
+    return {
+      message: buildResumeBannerMessage({
+        loadedRatedCount: 0,
+        resumedFromLastPath: false,
+        mergeSummary: openResult.mergeSummary,
+        reconnectedCount: openResult.reconnectedCount,
+        orphanCount: openResult.orphanCount,
+      }),
+      autoDismissMs: RESUME_BANNER_DURATION_MS,
+    };
+  }
+
+  if (openResult.crossedWarningOnOpen) {
+    return getUnexportedThresholdBannerOptions({ onExport });
+  }
+
+  return null;
+}
+
+export function formatFolderHeaderLabel(folderPath, rootName) {
+  return folderPath ? folderPath : `${rootName} (최상위)`;
+}
+
+export function formatThumbnailProgress(progress) {
+  return `썸네일 ${formatNumber(progress.completed)} / ${formatNumber(progress.total)}`;
+}
+
+export function formatTileAriaLabel({ name, rating, hasNote = false }) {
+  const parts = [name];
+  if (isValidRating(rating)) {
+    parts.push(`별점 ${rating}점`);
+  } else {
+    parts.push('미평가');
+  }
+  if (hasNote) {
+    parts.push('메모 있음');
+  }
+  return parts.join(', ');
 }
