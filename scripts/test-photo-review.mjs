@@ -1,0 +1,2059 @@
+import assert from 'node:assert/strict';
+
+import {
+  MAX_RATING,
+  MIN_RATING,
+  RECORD_FORMAT,
+  SCHEMA_VERSION,
+  SIDECAR_FILENAME,
+  classifyVersion,
+  createEmptyRecord,
+  isRecordContentEqual,
+  migrate,
+  parseRecord,
+  serializeRecord,
+  validateRecord,
+} from '../site/tools/photo-review/core/schema.js';
+import {
+  UNEXPORTED_WARNING_THRESHOLD,
+  countChangesSince,
+  mergeRecords,
+  reconcileRecords,
+} from '../site/tools/photo-review/core/merge.js';
+import {
+  ALBUM_MATCH_AUTO_THRESHOLD,
+  SUPPORTED_PHOTO_EXTENSIONS,
+  computeProvisionalAlbumKey,
+  createFingerprint,
+  evaluateAlbumMatch,
+  getFileExtension,
+  isSupportedPhotoPath,
+  normalizeRelativePath,
+} from '../site/tools/photo-review/core/keys.js';
+import {
+  FILTER_MODES,
+  SORT_FIELDS,
+  SORT_ORDERS,
+  compareNatural,
+  comparePhotoPath,
+  countByRating,
+  createOutOfFilterState,
+  filterAndSortPhotos,
+  filterPhotoEntries,
+  matchesRatingFilter,
+  normalizeRating,
+  sortPhotos,
+  updateOutOfFilterOnNavigate,
+  updateOutOfFilterOnRating,
+} from '../site/tools/photo-review/core/filter.js';
+import {
+  FILMSTRIP_TILE_SIZE,
+  GRID_TILE_SIZE_MEDIUM,
+  GRID_TILE_SIZE_SMALL,
+  MAX_ZOOM_SCALE,
+  MIN_OBJECT_URL_LIMIT,
+  OBJECT_URL_SCREEN_MULTIPLIER,
+  VIRTUAL_OVERSCAN_SCREENS,
+  calculateObjectUrlLimit,
+  clampViewportTransform,
+  getFitScale,
+  getGridVisibleRange,
+  getHorizontalVisibleRange,
+  getNormalizedCenter,
+  preserveViewportOnPhotoChange,
+} from '../site/tools/photo-review/core/viewport.js';
+import {
+  ACTIONS,
+  VIEWS,
+  resolveKeyAction,
+} from '../site/tools/photo-review/core/keymap.js';
+import {
+  MAX_CONCURRENT_HEIC,
+  MAX_POOL_SIZE,
+  MIN_POOL_SIZE,
+  NEARBY_SCREENS,
+  PRIORITIES,
+  TASK_KINDS,
+  calculatePoolSize,
+  classifyTaskPriority,
+  completeTask,
+  createPathIndex,
+  createQueueState,
+  createTaskKey,
+  dequeueNextTask,
+  enqueueTask,
+  enqueueTasks,
+  getPendingCount,
+  listPendingTasks,
+  reprioritizeQueue,
+} from '../site/tools/photo-review/core/queue.js';
+
+const cases = [];
+
+function test(name, fn) {
+  cases.push({ name, fn });
+}
+
+function makePhotoEntry(overrides = {}) {
+  return {
+    rating: 4,
+    note: '',
+    size: 2345678,
+    lastModified: 1766400000000,
+    updatedAt: '2026-12-23T02:59:58.120Z',
+    ...overrides,
+  };
+}
+
+function makeRecord(overrides = {}) {
+  return {
+    format: RECORD_FORMAT,
+    version: SCHEMA_VERSION,
+    albumId: 'album-0001-fixed',
+    rootName: '2026-Iberia',
+    savedAt: '2026-12-23T03:00:00.000Z',
+    session: { lastPath: 'day1/IMG_0001.HEIC' },
+    photos: {
+      'day1/IMG_0001.HEIC': makePhotoEntry(),
+    },
+    orphans: {},
+    ...overrides,
+  };
+}
+
+// ============================================================================
+// core/schema
+// ============================================================================
+
+test('schema: exports format, version, filename, and rating bounds constants', () => {
+  assert.equal(RECORD_FORMAT, 'photo-review');
+  assert.equal(SCHEMA_VERSION, 1);
+  assert.equal(SIDECAR_FILENAME, 'photo-review.json');
+  assert.equal(MIN_RATING, 1);
+  assert.equal(MAX_RATING, 5);
+});
+
+test('schema: creates empty record without mutating input options', () => {
+  const session = { lastPath: 'day1/IMG_0001.JPG' };
+  const record = createEmptyRecord({
+    albumId: 'album-empty',
+    rootName: 'Trip',
+    savedAt: '2026-12-23T03:00:00.000Z',
+    session,
+  });
+
+  session.lastPath = 'mutated.jpg';
+  assert.equal(record.format, RECORD_FORMAT);
+  assert.equal(record.version, SCHEMA_VERSION);
+  assert.deepEqual(record.photos, {});
+  assert.deepEqual(record.orphans, {});
+  assert.equal(record.session.lastPath, 'day1/IMG_0001.JPG');
+
+  const withoutSession = createEmptyRecord({
+    albumId: 'album-no-session',
+    rootName: 'Trip',
+    savedAt: '2026-12-23T03:00:00.000Z',
+  });
+  assert.equal('session' in withoutSession, false);
+});
+
+test('schema: serialization and deserialization round-trip preserves data', () => {
+  const original = makeRecord({
+    photos: {
+      'day2/IMG_0002.JPG': makePhotoEntry({
+        rating: null,
+        note: 'cleared',
+        size: 1000,
+      }),
+      'day1/IMG_0001.HEIC': makePhotoEntry({ rating: 5, note: 'sharp focus' }),
+    },
+    orphans: {
+      'day0/OLD.JPG': makePhotoEntry({
+        rating: 2,
+        note: 'missing file',
+        size: 500,
+      }),
+    },
+  });
+
+  const serialized = serializeRecord(original);
+  const parsed = parseRecord(serialized);
+
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.readOnly, false);
+  assert.equal(parsed.migrated, false);
+  assert.equal(parsed.versionStatus, 'current');
+  assert.deepEqual(parsed.record, original);
+  assert.notEqual(parsed.record, original);
+});
+
+test('schema: rejects malformed JSON and invalid record shapes with reasons', () => {
+  const badJson = parseRecord('{not valid json');
+  assert.equal(badJson.ok, false);
+  assert.equal(badJson.reason, 'invalid-json');
+  assert.ok(badJson.errors.length > 0);
+
+  const invalidCases = [
+    null,
+    [],
+    makeRecord({ format: 'other-format' }),
+    makeRecord({ version: -1 }),
+    makeRecord({ version: 1.5 }),
+    makeRecord({ albumId: '' }),
+    makeRecord({ rootName: '' }),
+    makeRecord({ savedAt: 'not-a-timestamp' }),
+    makeRecord({ session: 'bad-session' }),
+    makeRecord({ session: { lastPath: '' } }),
+    makeRecord({ photos: null }),
+    makeRecord({ orphans: [] }),
+    makeRecord({
+      photos: { 'day1/a.jpg': makePhotoEntry({ rating: 0 }) },
+    }),
+    makeRecord({
+      photos: { 'day1/a.jpg': makePhotoEntry({ rating: 6 }) },
+    }),
+    makeRecord({
+      photos: { 'day1/a.jpg': makePhotoEntry({ note: 123 }) },
+    }),
+    makeRecord({
+      photos: { 'day1/a.jpg': makePhotoEntry({ size: -10 }) },
+    }),
+    makeRecord({
+      photos: { 'day1/a.jpg': makePhotoEntry({ lastModified: -1 }) },
+    }),
+    makeRecord({
+      photos: { 'day1/a.jpg': makePhotoEntry({ updatedAt: '2026-12-23' }) },
+    }),
+  ];
+
+  for (const invalid of invalidCases) {
+    const validation = validateRecord(invalid);
+    assert.equal(validation.valid, false);
+    assert.ok(validation.errors.length > 0);
+  }
+});
+
+test('schema: classifies higher version as read-only and preserves unknown fields', () => {
+  const futureRecord = {
+    ...makeRecord({ version: SCHEMA_VERSION + 1 }),
+    futureFeatureFlag: { enabled: true },
+  };
+
+  assert.deepEqual(classifyVersion(SCHEMA_VERSION + 1), {
+    status: 'future',
+    readOnly: true,
+    needsMigration: false,
+  });
+
+  const parsed = parseRecord(JSON.stringify(futureRecord));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.readOnly, true);
+  assert.equal(parsed.migrated, false);
+  assert.equal(parsed.versionStatus, 'future');
+  assert.deepEqual(parsed.record.futureFeatureFlag, { enabled: true });
+
+  assert.throws(() => serializeRecord(futureRecord));
+  assert.throws(() => migrate(futureRecord));
+});
+
+test('schema: rejects legacy version 0 with default migrations and migrates with injected migrations', () => {
+  const legacy = {
+    format: RECORD_FORMAT,
+    version: 0,
+    albumId: 'album-legacy',
+    rootName: '2025-Trip',
+    savedAt: '2025-10-01T10:00:00.000Z',
+    photos: {
+      'day1/IMG_0001.JPG': {
+        size: 12345,
+        lastModified: 1759300000000,
+      },
+      'day1/IMG_0002.JPG': {
+        rating: 5,
+        note: 'favorite',
+        size: 67890,
+        lastModified: 1759300001000,
+        updatedAt: '2025-10-01T09:55:00.000Z',
+      },
+    },
+  };
+
+  const legacySnapshot = JSON.stringify(legacy);
+
+  // Default migration table is empty, so version 0 is rejected.
+  assert.throws(() => migrate(legacy), /No migration defined/);
+  const defaultParsed = parseRecord(legacySnapshot);
+  assert.equal(defaultParsed.ok, false);
+  assert.equal(defaultParsed.reason, 'migration-failed');
+  assert.ok(defaultParsed.errors.length > 0);
+
+  // Injected migrations apply sequentially up to SCHEMA_VERSION without mutating input.
+  const appliedVersions = [];
+  const fakeMigrations = {
+    0(input) {
+      appliedVersions.push(input.version);
+      input.rootName = 'mutated-inside-step';
+      return {
+        format: RECORD_FORMAT,
+        version: 1,
+        albumId: input.albumId,
+        rootName: '2025-Trip',
+        savedAt: input.savedAt,
+        photos: {
+          'day1/IMG_0001.JPG': makePhotoEntry({
+            rating: null,
+            note: '',
+            size: input.photos['day1/IMG_0001.JPG'].size,
+            lastModified: input.photos['day1/IMG_0001.JPG'].lastModified,
+            updatedAt: input.savedAt,
+          }),
+          'day1/IMG_0002.JPG': makePhotoEntry({
+            rating: 5,
+            note: 'favorite',
+            size: 67890,
+            lastModified: 1759300001000,
+            updatedAt: '2025-10-01T09:55:00.000Z',
+          }),
+        },
+        orphans: {},
+      };
+    },
+    1(input) {
+      appliedVersions.push(input.version);
+      return input;
+    },
+  };
+
+  const migrated = migrate(legacy, fakeMigrations);
+  assert.deepEqual(appliedVersions, [0]);
+  assert.equal(JSON.stringify(legacy), legacySnapshot);
+  assert.equal(migrated.version, SCHEMA_VERSION);
+  assert.deepEqual(migrated.orphans, {});
+  assert.equal(migrated.photos['day1/IMG_0001.JPG'].rating, null);
+  assert.equal(migrated.photos['day1/IMG_0001.JPG'].note, '');
+  assert.equal(migrated.photos['day1/IMG_0001.JPG'].updatedAt, legacy.savedAt);
+  assert.equal(migrated.photos['day1/IMG_0002.JPG'].rating, 5);
+  assert.equal(migrated.photos['day1/IMG_0002.JPG'].note, 'favorite');
+
+  const parsed = parseRecord(legacySnapshot, { migrations: fakeMigrations });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.migrated, true);
+  assert.equal(parsed.readOnly, false);
+  assert.equal(parsed.versionStatus, 'legacy');
+  assert.deepEqual(parsed.record, migrated);
+
+  // Missing or non-advancing migration steps fail.
+  assert.throws(() => migrate(legacy, {}), /No migration defined/);
+  assert.throws(
+    () => migrate(legacy, { 0: (input) => ({ ...input, version: 0 }) }),
+    /did not advance/,
+  );
+
+  // Migrated output is validated against the current schema.
+  const invalidMigrations = {
+    0(input) {
+      return {
+        format: RECORD_FORMAT,
+        version: 1,
+        albumId: input.albumId,
+        rootName: input.rootName,
+        savedAt: input.savedAt,
+        photos: {
+          'day1/IMG_0001.JPG': makePhotoEntry({ rating: 99 }),
+        },
+        orphans: {},
+      };
+    },
+  };
+  assert.throws(
+    () => migrate(legacy, invalidMigrations),
+    /Migrated record is invalid/,
+  );
+  const invalidParsed = parseRecord(legacySnapshot, {
+    migrations: invalidMigrations,
+  });
+  assert.equal(invalidParsed.ok, false);
+  assert.equal(invalidParsed.reason, 'migration-failed');
+});
+
+test('schema: passes validation when session or session.lastPath is omitted', () => {
+  const noSession = makeRecord();
+  delete noSession.session;
+  assert.equal(validateRecord(noSession).valid, true);
+
+  const emptySession = makeRecord({ session: {} });
+  assert.equal(validateRecord(emptySession).valid, true);
+
+  const roundTrip = parseRecord(serializeRecord(noSession));
+  assert.equal(roundTrip.ok, true);
+  assert.equal(roundTrip.record.session, undefined);
+});
+
+test('schema: verifies written content equals re-read content', () => {
+  const record = makeRecord();
+  const written = serializeRecord(record);
+  const compactSame = JSON.stringify(record);
+  const modified = serializeRecord(
+    makeRecord({
+      photos: {
+        'day1/IMG_0001.HEIC': makePhotoEntry({ rating: 3 }),
+      },
+    }),
+  );
+  const modifiedNote = serializeRecord(
+    makeRecord({
+      photos: {
+        'day1/IMG_0001.HEIC': makePhotoEntry({ note: 'changed note' }),
+      },
+    }),
+  );
+  const modifiedOrphans = serializeRecord(
+    makeRecord({
+      orphans: {
+        'day0/ORPHAN.JPG': makePhotoEntry({ rating: 2, note: 'missing' }),
+      },
+    }),
+  );
+  const modifiedOrphanNote = serializeRecord(
+    makeRecord({
+      orphans: {
+        'day0/ORPHAN.JPG': makePhotoEntry({
+          rating: 2,
+          note: 'changed orphan note',
+        }),
+      },
+    }),
+  );
+
+  assert.equal(isRecordContentEqual(written, written), true);
+  assert.equal(isRecordContentEqual(written, compactSame), true);
+  assert.equal(isRecordContentEqual(record, written), true);
+  assert.equal(isRecordContentEqual(written, modified), false);
+  assert.equal(isRecordContentEqual(written, modifiedNote), false);
+  assert.equal(isRecordContentEqual(written, modifiedOrphans), false);
+  assert.equal(
+    isRecordContentEqual(modifiedOrphans, modifiedOrphanNote),
+    false,
+  );
+  assert.equal(isRecordContentEqual(written, '{truncated'), false);
+});
+
+// ============================================================================
+// core/merge
+// ============================================================================
+
+test('merge: is commutative for distinct timestamps and idempotent', () => {
+  const recordA = makeRecord({
+    savedAt: '2026-12-23T03:00:00.000Z',
+    photos: {
+      'day1/A.JPG': makePhotoEntry({
+        rating: 3,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+      'day1/B.JPG': makePhotoEntry({
+        rating: 5,
+        updatedAt: '2026-12-23T02:10:00.000Z',
+      }),
+      'day1/ONLY_A.JPG': makePhotoEntry({
+        rating: 2,
+        updatedAt: '2026-12-23T02:05:00.000Z',
+      }),
+    },
+  });
+  const recordB = makeRecord({
+    savedAt: '2026-12-23T03:05:00.000Z',
+    photos: {
+      'day1/A.JPG': makePhotoEntry({
+        rating: 4,
+        updatedAt: '2026-12-23T02:20:00.000Z',
+      }),
+      'day1/B.JPG': makePhotoEntry({
+        rating: 1,
+        updatedAt: '2026-12-23T02:01:00.000Z',
+      }),
+      'day1/ONLY_B.JPG': makePhotoEntry({
+        rating: 5,
+        updatedAt: '2026-12-23T02:15:00.000Z',
+      }),
+    },
+  });
+
+  const mergedAB = mergeRecords(recordA, recordB);
+  const mergedBA = mergeRecords(recordB, recordA);
+  assert.deepEqual(mergedAB.record, mergedBA.record);
+
+  const mergedTwice = mergeRecords(mergedAB.record, recordB);
+  assert.deepEqual(mergedTwice.record, mergedAB.record);
+
+  const mergedSelf = mergeRecords(recordA, recordA);
+  assert.deepEqual(mergedSelf.record, recordA);
+});
+
+test('merge: keeps local entry when updatedAt timestamps tie', () => {
+  const tieTime = '2026-12-23T02:30:00.000Z';
+  const local = makeRecord({
+    photos: {
+      'day1/TIE.JPG': makePhotoEntry({
+        rating: 4,
+        note: 'local',
+        updatedAt: tieTime,
+      }),
+    },
+  });
+  const remote = makeRecord({
+    photos: {
+      'day1/TIE.JPG': makePhotoEntry({
+        rating: 2,
+        note: 'remote',
+        updatedAt: tieTime,
+      }),
+    },
+  });
+
+  const result = mergeRecords(local, remote);
+  assert.equal(result.record.photos['day1/TIE.JPG'].rating, 4);
+  assert.equal(result.record.photos['day1/TIE.JPG'].note, 'local');
+  assert.equal(result.counts.localWon, 1);
+  assert.equal(result.counts.remoteWon, 0);
+});
+
+test('merge: preserves rating: null without resurrecting older non-null ratings', () => {
+  const olderRated = makeRecord({
+    photos: {
+      'day1/IMG_0001.JPG': makePhotoEntry({
+        rating: 4,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+  const newerCleared = makeRecord({
+    photos: {
+      'day1/IMG_0001.JPG': makePhotoEntry({
+        rating: null,
+        note: '',
+        updatedAt: '2026-12-23T02:05:00.000Z',
+      }),
+    },
+  });
+
+  const mergedForward = mergeRecords(olderRated, newerCleared);
+  assert.equal(mergedForward.record.photos['day1/IMG_0001.JPG'].rating, null);
+
+  const mergedAgain = mergeRecords(mergedForward.record, olderRated);
+  assert.equal(mergedAgain.record.photos['day1/IMG_0001.JPG'].rating, null);
+});
+
+test('merge: reports accurate per-source counts', () => {
+  const sameEntry = makePhotoEntry({
+    rating: 3,
+    updatedAt: '2026-12-23T01:00:00.000Z',
+  });
+  const local = makeRecord({
+    photos: {
+      'same.jpg': sameEntry,
+      'local-only.jpg': makePhotoEntry({
+        rating: 5,
+        updatedAt: '2026-12-23T01:01:00.000Z',
+      }),
+      'local-wins.jpg': makePhotoEntry({
+        rating: 4,
+        updatedAt: '2026-12-23T01:10:00.000Z',
+      }),
+      'remote-wins.jpg': makePhotoEntry({
+        rating: 2,
+        updatedAt: '2026-12-23T01:02:00.000Z',
+      }),
+    },
+  });
+  const remote = makeRecord({
+    photos: {
+      'same.jpg': sameEntry,
+      'remote-only.jpg': makePhotoEntry({
+        rating: 1,
+        updatedAt: '2026-12-23T01:03:00.000Z',
+      }),
+      'local-wins.jpg': makePhotoEntry({
+        rating: 1,
+        updatedAt: '2026-12-23T01:04:00.000Z',
+      }),
+      'remote-wins.jpg': makePhotoEntry({
+        rating: 5,
+        updatedAt: '2026-12-23T01:20:00.000Z',
+      }),
+    },
+  });
+
+  const { counts } = mergeRecords(local, remote);
+  assert.deepEqual(counts, {
+    total: 5,
+    fromLocal: 2,
+    fromRemote: 2,
+    same: 1,
+    localOnly: 1,
+    remoteOnly: 1,
+    localWon: 1,
+    remoteWon: 1,
+  });
+});
+
+test('merge: counts records changed since last export timestamp', () => {
+  assert.equal(UNEXPORTED_WARNING_THRESHOLD, 100);
+
+  const record = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({ updatedAt: '2026-12-23T01:00:00.000Z' }),
+      'b.jpg': makePhotoEntry({ updatedAt: '2026-12-23T02:00:00.000Z' }),
+      'c.jpg': makePhotoEntry({ updatedAt: '2026-12-23T02:00:00.001Z' }),
+      'd.jpg': makePhotoEntry({ updatedAt: '2026-12-23T03:00:00.000Z' }),
+    },
+  });
+
+  assert.equal(countChangesSince(record, null), 4);
+  assert.equal(countChangesSince(record, '2026-12-23T02:00:00.000Z'), 2);
+  assert.equal(countChangesSince(record, '2026-12-23T03:00:00.000Z'), 0);
+});
+
+test('merge(reconcile): reconnects unique 1:1 fingerprint matches, skips ambiguous matches, and preserves orphans', () => {
+  const record = makeRecord({
+    photos: {
+      'kept.jpg': makePhotoEntry({ size: 100, lastModified: 1000, rating: 5 }),
+      'moved-unique.jpg': makePhotoEntry({
+        size: 200,
+        lastModified: 2000,
+        rating: 4,
+      }),
+      'dup-old-1.jpg': makePhotoEntry({
+        size: 300,
+        lastModified: 3000,
+        rating: 3,
+      }),
+      'dup-old-2.jpg': makePhotoEntry({
+        size: 300,
+        lastModified: 3000,
+        rating: 2,
+      }),
+      'one-to-many.jpg': makePhotoEntry({
+        size: 400,
+        lastModified: 4000,
+        rating: 4,
+      }),
+      'gone.jpg': makePhotoEntry({ size: 500, lastModified: 5000, rating: 1 }),
+    },
+    orphans: {
+      'previous-orphan.jpg': makePhotoEntry({
+        size: 900,
+        lastModified: 9000,
+        rating: 5,
+      }),
+    },
+  });
+
+  const scannedFiles = [
+    { relPath: 'kept.jpg', size: 100, lastModified: 1000 },
+    { relPath: 'day2/renamed-unique.jpg', size: 200, lastModified: 2000 },
+    { relPath: 'day2/dup-new-1.jpg', size: 300, lastModified: 3000 },
+    { relPath: 'day2/dup-new-2.jpg', size: 300, lastModified: 3000 },
+    { relPath: 'day2/copy-a.jpg', size: 400, lastModified: 4000 },
+    { relPath: 'day2/copy-b.jpg', size: 400, lastModified: 4000 },
+    { relPath: 'day2/brand-new.jpg', size: 600, lastModified: 6000 },
+  ];
+
+  const snapshot = JSON.stringify(record);
+  const result = reconcileRecords(record, scannedFiles);
+
+  assert.equal(JSON.stringify(record), snapshot);
+  assert.equal(result.reconnected.length, 1);
+  assert.deepEqual(result.reconnected[0], {
+    from: 'moved-unique.jpg',
+    to: 'day2/renamed-unique.jpg',
+    fingerprint: '200:2000',
+  });
+
+  assert.equal(result.record.photos['kept.jpg'].rating, 5);
+  assert.equal(result.record.photos['day2/renamed-unique.jpg'].rating, 4);
+  assert.equal(result.record.photos['moved-unique.jpg'], undefined);
+
+  assert.equal(result.record.orphans['dup-old-1.jpg'].rating, 3);
+  assert.equal(result.record.orphans['dup-old-2.jpg'].rating, 2);
+  assert.equal(result.record.orphans['one-to-many.jpg'].rating, 4);
+  assert.equal(result.record.orphans['gone.jpg'].rating, 1);
+  assert.equal(result.record.orphans['previous-orphan.jpg'].rating, 5);
+  assert.equal(Object.keys(result.record.orphans).length, 5);
+  assert.equal('newPhotoCount' in result, false);
+});
+
+// ============================================================================
+// core/keys
+// ============================================================================
+
+test('keys: normalizes NFC/NFD Korean filenames and path separators identically', () => {
+  const nfc = '여행/광장_사진.JPG'.normalize('NFC');
+  const nfd = '여행/광장_사진.JPG'.normalize('NFD');
+  assert.notEqual(nfc, nfd);
+  assert.equal(normalizeRelativePath(nfd), nfc);
+  assert.equal(normalizeRelativePath(nfc), nfc);
+
+  assert.equal(
+    normalizeRelativePath('day1\\sub\\IMG_0001.JPG'),
+    'day1/sub/IMG_0001.JPG',
+  );
+  assert.equal(
+    normalizeRelativePath('./day1//sub///IMG_0001.JPG'),
+    'day1/sub/IMG_0001.JPG',
+  );
+  assert.equal(
+    normalizeRelativePath('/./day1/IMG_0001.JPG/'),
+    'day1/IMG_0001.JPG',
+  );
+});
+
+test('keys: creates deterministic fingerprints from size and lastModified', () => {
+  assert.equal(
+    createFingerprint({ size: 2345678, lastModified: 1766400000000 }),
+    '2345678:1766400000000',
+  );
+  assert.notEqual(
+    createFingerprint({ size: 12, lastModified: 345 }),
+    createFingerprint({ size: 123, lastModified: 45 }),
+  );
+});
+
+test('keys: evaluates album match ratio boundaries (80% auto, >=1 candidate, 0 new)', () => {
+  assert.equal(ALBUM_MATCH_AUTO_THRESHOLD, 0.8);
+
+  const stored = Array.from({ length: 10 }, (_, index) => ({
+    relPath: `day1/IMG_${index}.JPG`,
+    size: 1000 + index,
+  }));
+
+  // Exactly 80% -> auto
+  const eightMatch = [
+    ...stored.slice(0, 8),
+    { relPath: 'day1/IMG_8.JPG', size: 9999 },
+    { relPath: 'day1/IMG_9.JPG', size: 9999 },
+  ];
+  const autoResult = evaluateAlbumMatch(eightMatch, stored);
+  assert.equal(autoResult.matchedCount, 8);
+  assert.equal(autoResult.ratio, 0.8);
+  assert.equal(autoResult.decision, 'auto');
+
+  // 70% (< 80%, >= 1) -> candidate
+  const sevenMatch = [
+    ...stored.slice(0, 7),
+    { relPath: 'day1/NEW_1.JPG', size: 1 },
+    { relPath: 'day1/NEW_2.JPG', size: 2 },
+    { relPath: 'day1/NEW_3.JPG', size: 3 },
+  ];
+  const candidateResult = evaluateAlbumMatch(sevenMatch, stored);
+  assert.equal(candidateResult.matchedCount, 7);
+  assert.equal(candidateResult.ratio, 0.7);
+  assert.equal(candidateResult.decision, 'candidate');
+
+  // Single match (1/10) -> candidate
+  const oneMatch = [stored[0]];
+  const oneResult = evaluateAlbumMatch(oneMatch, stored);
+  assert.equal(oneResult.matchedCount, 1);
+  assert.equal(oneResult.ratio, 0.1);
+  assert.equal(oneResult.decision, 'candidate');
+
+  // Zero matches -> new
+  const noneMatch = [{ relPath: 'other/IMG_1.JPG', size: 1000 }];
+  const newResult = evaluateAlbumMatch(noneMatch, stored);
+  assert.equal(newResult.matchedCount, 0);
+  assert.equal(newResult.ratio, 0);
+  assert.equal(newResult.decision, 'new');
+});
+
+test('keys: provisional album key ignores order and NFC/NFD, and changes when any file changes', async () => {
+  const nfcFiles = [
+    { relPath: '일차1/사진_1.HEIC'.normalize('NFC'), size: 2048 },
+    { relPath: '일차1/사진_2.JPG'.normalize('NFC'), size: 4096 },
+  ];
+  const nfdReversedFiles = [
+    { relPath: '일차1\\사진_2.JPG'.normalize('NFD'), size: 4096 },
+    { relPath: './일차1/사진_1.HEIC'.normalize('NFD'), size: 2048 },
+  ];
+
+  const keyA = await computeProvisionalAlbumKey(
+    '여행'.normalize('NFC'),
+    nfcFiles,
+  );
+  const keyB = await computeProvisionalAlbumKey(
+    '여행'.normalize('NFD'),
+    nfdReversedFiles,
+  );
+  assert.equal(keyA, keyB);
+  assert.match(keyA, /^[0-9a-f]{64}$/);
+
+  const keySizeChanged = await computeProvisionalAlbumKey('여행', [
+    { relPath: '일차1/사진_1.HEIC', size: 2049 },
+    { relPath: '일차1/사진_2.JPG', size: 4096 },
+  ]);
+  assert.notEqual(keyA, keySizeChanged);
+
+  const keyPathChanged = await computeProvisionalAlbumKey('여행', [
+    { relPath: '일차1/사진_1.HEIC', size: 2048 },
+    { relPath: '일차1/사진_3.JPG', size: 4096 },
+  ]);
+  assert.notEqual(keyA, keyPathChanged);
+
+  const keyRootChanged = await computeProvisionalAlbumKey('다른폴더', nfcFiles);
+  assert.notEqual(keyA, keyRootChanged);
+});
+
+test('keys: detects supported photo extensions case-insensitively and rejects non-photos', () => {
+  assert.deepEqual(
+    [...SUPPORTED_PHOTO_EXTENSIONS],
+    ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic', 'heif'],
+  );
+
+  for (const ext of SUPPORTED_PHOTO_EXTENSIONS) {
+    assert.equal(isSupportedPhotoPath(`folder/photo.${ext}`), true);
+    assert.equal(
+      isSupportedPhotoPath(`folder/photo.${ext.toUpperCase()}`),
+      true,
+    );
+  }
+
+  assert.equal(getFileExtension('day1/photo.JpEg'), 'jpeg');
+  assert.equal(isSupportedPhotoPath('day1/clip.MOV'), false);
+  assert.equal(isSupportedPhotoPath('day1/IMG_0001.CR3'), false);
+  assert.equal(isSupportedPhotoPath('day1/IMG_0001.xmp'), false);
+  assert.equal(isSupportedPhotoPath('photo-review.json'), false);
+  assert.equal(isSupportedPhotoPath('README'), false);
+  assert.equal(isSupportedPhotoPath('.jpg'), false);
+});
+
+// ============================================================================
+// core/filter
+// ============================================================================
+
+test('filter: evaluates exact, at-least, and unrated-only rating boundaries', () => {
+  assert.equal(normalizeRating(0), null);
+  assert.equal(normalizeRating(null), null);
+  assert.equal(normalizeRating(undefined), null);
+  assert.equal(normalizeRating(3), 3);
+
+  assert.equal(
+    matchesRatingFilter(3, { rating: 3, mode: FILTER_MODES.EXACT }),
+    true,
+  );
+  assert.equal(
+    matchesRatingFilter(4, { rating: 3, mode: FILTER_MODES.EXACT }),
+    false,
+  );
+  assert.equal(
+    matchesRatingFilter(null, { rating: 3, mode: FILTER_MODES.EXACT }),
+    false,
+  );
+
+  assert.equal(
+    matchesRatingFilter(2, { rating: 3, mode: FILTER_MODES.AT_LEAST }),
+    false,
+  );
+  assert.equal(
+    matchesRatingFilter(3, { rating: 3, mode: FILTER_MODES.AT_LEAST }),
+    true,
+  );
+  assert.equal(
+    matchesRatingFilter(5, { rating: 3, mode: FILTER_MODES.AT_LEAST }),
+    true,
+  );
+  assert.equal(
+    matchesRatingFilter(null, { rating: 1, mode: FILTER_MODES.AT_LEAST }),
+    false,
+  );
+
+  // Unrated-only ignores exact/at-least mode and treats 0, null, undefined identically.
+  assert.equal(
+    matchesRatingFilter(null, { rating: 0, mode: FILTER_MODES.EXACT }),
+    true,
+  );
+  assert.equal(
+    matchesRatingFilter(0, { rating: 0, mode: FILTER_MODES.AT_LEAST }),
+    true,
+  );
+  assert.equal(
+    matchesRatingFilter(undefined, { rating: 0, mode: FILTER_MODES.AT_LEAST }),
+    true,
+  );
+  assert.equal(
+    matchesRatingFilter(1, { rating: 0, mode: FILTER_MODES.AT_LEAST }),
+    false,
+  );
+});
+
+test('filter: excludes non-photo files and keeps rating counts across all photos regardless of filter', () => {
+  const entries = [
+    { relPath: 'day1/IMG_1.JPG', lastModified: 1000, size: 100 },
+    { relPath: 'day1/IMG_2.HEIC', lastModified: 2000, size: 200 },
+    { relPath: 'day1/IMG_3.png', lastModified: 3000, size: 300 },
+    { relPath: 'day1/IMG_4.webp', lastModified: 4000, size: 400 },
+    { relPath: 'day1/CLIP.MOV', lastModified: 5000, size: 500 },
+    { relPath: 'day1/IMG_1.xmp', lastModified: 6000, size: 600 },
+    { relPath: 'photo-review.json', lastModified: 7000, size: 700 },
+  ];
+
+  const ratings = {
+    'day1/IMG_1.JPG': { rating: 5 },
+    'day1/IMG_2.HEIC': { rating: 3 },
+    'day1/IMG_3.png': { rating: null },
+    'day1/CLIP.MOV': { rating: 5 },
+  };
+
+  assert.equal(filterPhotoEntries(entries).length, 4);
+
+  const fullCounts = countByRating(entries, ratings);
+  const sum = Object.values(fullCounts.byRating).reduce(
+    (acc, value) => acc + value,
+    0,
+  );
+  assert.equal(fullCounts.total, 4);
+  assert.equal(sum, fullCounts.total);
+  assert.equal(fullCounts.unrated, 2);
+  assert.equal(fullCounts.byRating[5], 1);
+  assert.equal(fullCounts.byRating[3], 1);
+
+  const filtered = filterAndSortPhotos(entries, ratings, {
+    filter: { rating: 4, mode: FILTER_MODES.AT_LEAST },
+  });
+  assert.equal(filtered.items.length, 1);
+  assert.equal(filtered.items[0].relPath, 'day1/IMG_1.JPG');
+  assert.deepEqual(filtered.counts, fullCounts);
+});
+
+test('filter: sorts naturally by folder then filename, plus lastModified and rating', () => {
+  assert.ok(compareNatural('IMG_2.JPG', 'IMG_10.JPG') < 0);
+  assert.ok(comparePhotoPath('day1/IMG_2.JPG', 'day1/IMG_10.JPG') < 0);
+  assert.ok(comparePhotoPath('day2/IMG_1.JPG', 'day10/IMG_1.JPG') < 0);
+  assert.ok(comparePhotoPath('IMG_99.JPG', 'day1/IMG_1.JPG') < 0);
+
+  const entries = [
+    { relPath: 'day10/IMG_1.JPG', lastModified: 3000, size: 10 },
+    { relPath: 'day2/IMG_10.JPG', lastModified: 1000, size: 10 },
+    { relPath: 'day2/IMG_2.JPG', lastModified: 4000, size: 10 },
+    { relPath: 'IMG_1.JPG', lastModified: 2000, size: 10 },
+  ];
+  const ratings = {
+    'day10/IMG_1.JPG': { rating: 2 },
+    'day2/IMG_10.JPG': { rating: 5 },
+    'day2/IMG_2.JPG': { rating: 4 },
+    'IMG_1.JPG': { rating: null },
+  };
+
+  const byPath = sortPhotos(entries, ratings, {
+    field: SORT_FIELDS.PATH,
+    order: SORT_ORDERS.ASC,
+  }).map((item) => item.relPath);
+  assert.deepEqual(byPath, [
+    'IMG_1.JPG',
+    'day2/IMG_2.JPG',
+    'day2/IMG_10.JPG',
+    'day10/IMG_1.JPG',
+  ]);
+
+  const byModified = sortPhotos(entries, ratings, {
+    field: SORT_FIELDS.LAST_MODIFIED,
+    order: SORT_ORDERS.ASC,
+  }).map((item) => item.relPath);
+  assert.deepEqual(byModified, [
+    'day2/IMG_10.JPG',
+    'IMG_1.JPG',
+    'day10/IMG_1.JPG',
+    'day2/IMG_2.JPG',
+  ]);
+
+  const byRatingDesc = sortPhotos(entries, ratings, {
+    field: SORT_FIELDS.RATING,
+    order: SORT_ORDERS.DESC,
+  }).map((item) => item.relPath);
+  assert.deepEqual(byRatingDesc, [
+    'day2/IMG_10.JPG',
+    'day2/IMG_2.JPG',
+    'day10/IMG_1.JPG',
+    'IMG_1.JPG',
+  ]);
+});
+
+test('filter: retains auto-advanced out-of-filter photo for back navigation and drops it on next move (D42)', () => {
+  const entries = [
+    { relPath: 'p1.jpg', lastModified: 1000, size: 100 },
+    { relPath: 'p2.jpg', lastModified: 2000, size: 100 },
+    { relPath: 'p3.jpg', lastModified: 3000, size: 100 },
+  ];
+  const filter = { rating: 4, mode: FILTER_MODES.AT_LEAST };
+  const ratings = {
+    'p1.jpg': { rating: 2 }, // lowered below filter while viewing p1.jpg
+    'p2.jpg': { rating: 5 },
+    'p3.jpg': { rating: 4 },
+  };
+
+  let outOfFilter = createOutOfFilterState();
+  outOfFilter = updateOutOfFilterOnRating(outOfFilter, {
+    path: 'p1.jpg',
+    matchesFilter: false,
+  });
+
+  // Still viewing p1.jpg: kept in place with outOfFilter = true.
+  const whileViewing = filterAndSortPhotos(entries, ratings, {
+    filter,
+    outOfFilterState: outOfFilter,
+  });
+  assert.deepEqual(
+    whileViewing.items.map((item) => [item.relPath, item.outOfFilter]),
+    [
+      ['p1.jpg', true],
+      ['p2.jpg', false],
+      ['p3.jpg', false],
+    ],
+  );
+
+  // Auto-advance moves from p1.jpg to p2.jpg: p1.jpg stays outOfFilter so Left can return.
+  outOfFilter = updateOutOfFilterOnNavigate(outOfFilter, {
+    fromPath: 'p1.jpg',
+    toPath: 'p2.jpg',
+    isAutoAdvance: true,
+    fromMatchesFilter: false,
+  });
+  const afterAutoAdvance = filterAndSortPhotos(entries, ratings, {
+    filter,
+    outOfFilterState: outOfFilter,
+  });
+  assert.deepEqual(
+    afterAutoAdvance.items.map((item) => [item.relPath, item.outOfFilter]),
+    [
+      ['p1.jpg', true],
+      ['p2.jpg', false],
+      ['p3.jpg', false],
+    ],
+  );
+
+  // Stepping back to p1.jpg keeps p1.jpg visible until leaving it again.
+  const returnedState = updateOutOfFilterOnNavigate(outOfFilter, {
+    fromPath: 'p2.jpg',
+    toPath: 'p1.jpg',
+    isAutoAdvance: false,
+  });
+  assert.equal(returnedState.currentPath, 'p1.jpg');
+
+  // Moving forward from p2.jpg to p3.jpg drops p1.jpg.
+  const afterNextMove = updateOutOfFilterOnNavigate(outOfFilter, {
+    fromPath: 'p2.jpg',
+    toPath: 'p3.jpg',
+    isAutoAdvance: false,
+  });
+  const finalView = filterAndSortPhotos(entries, ratings, {
+    filter,
+    outOfFilterState: afterNextMove,
+  });
+  assert.deepEqual(
+    finalView.items.map((item) => item.relPath),
+    ['p2.jpg', 'p3.jpg'],
+  );
+});
+
+// ============================================================================
+// core/viewport
+// ============================================================================
+
+test('viewport: computes visible range and +/-1 screen overscan for horizontal strip and vertical grid', () => {
+  assert.equal(FILMSTRIP_TILE_SIZE, 72);
+  assert.equal(GRID_TILE_SIZE_SMALL, 112);
+  assert.equal(GRID_TILE_SIZE_MEDIUM, 160);
+  assert.equal(VIRTUAL_OVERSCAN_SCREENS, 1);
+
+  const strip = getHorizontalVisibleRange({
+    totalCount: 100,
+    scrollLeft: 720,
+    viewportWidth: 720,
+    itemSize: FILMSTRIP_TILE_SIZE,
+    gap: 0,
+  });
+  assert.equal(strip.visibleStart, 10);
+  assert.equal(strip.visibleEnd, 20);
+  assert.equal(strip.renderStart, 0);
+  assert.equal(strip.renderEnd, 30);
+  assert.equal(strip.itemsPerScreen, 10);
+
+  const grid = getGridVisibleRange({
+    totalCount: 200,
+    scrollTop: 320,
+    viewportWidth: 640,
+    viewportHeight: 320,
+    itemSize: GRID_TILE_SIZE_MEDIUM,
+    gap: 0,
+  });
+  assert.equal(grid.columns, 4);
+  assert.equal(grid.visibleStartRow, 2);
+  assert.equal(grid.visibleEndRow, 4);
+  assert.equal(grid.renderStartRow, 0);
+  assert.equal(grid.renderEndRow, 6);
+  assert.equal(grid.visibleStart, 8);
+  assert.equal(grid.visibleEnd, 16);
+  assert.equal(grid.renderStart, 0);
+  assert.equal(grid.renderEnd, 24);
+  assert.equal(grid.itemsPerScreen, 8);
+});
+
+test('viewport: calculates Object URL limit as max(600, itemsPerScreen * 5)', () => {
+  assert.equal(MIN_OBJECT_URL_LIMIT, 600);
+  assert.equal(OBJECT_URL_SCREEN_MULTIPLIER, 5);
+  assert.equal(calculateObjectUrlLimit(50), 600);
+  assert.equal(calculateObjectUrlLimit(120), 600);
+  assert.equal(calculateObjectUrlLimit(200), 1000);
+});
+
+test('viewport: clamps zoom scale (fit to 400%) and pan coordinates', () => {
+  assert.equal(MAX_ZOOM_SCALE, 4);
+  assert.equal(getFitScale(4000, 3000, 1000, 800), 0.25);
+
+  const belowFit = clampViewportTransform({
+    scale: 0.1,
+    panX: 500,
+    panY: -500,
+    imageWidth: 4000,
+    imageHeight: 3000,
+    viewportWidth: 1000,
+    viewportHeight: 800,
+  });
+  assert.equal(belowFit.scale, 0.25);
+  assert.equal(belowFit.panX, 0);
+  assert.equal(belowFit.panY, 0);
+
+  const aboveMax = clampViewportTransform({
+    scale: 8,
+    panX: 99999,
+    panY: -99999,
+    imageWidth: 4000,
+    imageHeight: 3000,
+    viewportWidth: 1000,
+    viewportHeight: 800,
+  });
+  assert.equal(aboveMax.scale, 4);
+  assert.equal(aboveMax.panX, 7500);
+  assert.equal(aboveMax.panY, -5600);
+});
+
+test('viewport: preserves normalized center when switching to a photo with a different aspect ratio (D34)', () => {
+  const prevCenter = getNormalizedCenter({
+    scale: 1,
+    panX: -1000,
+    panY: 750,
+    imageWidth: 4000,
+    imageHeight: 3000,
+  });
+  assert.deepEqual(prevCenter, { x: 0.75, y: 0.25 });
+
+  // Switch from 4:3 landscape (4000x3000) to 3:4 portrait (3000x4000) at 100%.
+  const next = preserveViewportOnPhotoChange({
+    scale: 1,
+    panX: -1000,
+    panY: 750,
+    prevImageWidth: 4000,
+    prevImageHeight: 3000,
+    nextImageWidth: 3000,
+    nextImageHeight: 4000,
+    viewportWidth: 1000,
+    viewportHeight: 800,
+  });
+  assert.equal(next.scale, 1);
+  assert.equal(next.panX, -750);
+  assert.equal(next.panY, 1000);
+  assert.deepEqual(next.normalizedCenter, { x: 0.75, y: 0.25 });
+
+  // Narrow portrait photo clamps panX to image bounds while preserving vertical center.
+  const narrow = preserveViewportOnPhotoChange({
+    scale: 1,
+    panX: -1000,
+    panY: 750,
+    prevImageWidth: 4000,
+    prevImageHeight: 3000,
+    nextImageWidth: 1200,
+    nextImageHeight: 4000,
+    viewportWidth: 1000,
+    viewportHeight: 800,
+  });
+  assert.equal(narrow.panX, -100);
+  assert.equal(narrow.panY, 1000);
+});
+
+// ============================================================================
+// core/keymap
+// ============================================================================
+
+// Assumed keydown event fixtures (not measured Stage 0 S2 recordings).
+// Covers both English layout and Korean IME states where code stays constant while key varies.
+// Assumes Korean IME (e.g. macOS 2-set) emits key '₩' for Backslash; unverified until S2 measurement.
+const ASSUMED_S2_FIXTURES = [
+  // English input state
+  {
+    label: 'EN ArrowLeft',
+    event: { code: 'ArrowLeft', key: 'ArrowLeft' },
+    expected: ACTIONS.PREV_PHOTO,
+  },
+  {
+    label: 'EN ArrowRight',
+    event: { code: 'ArrowRight', key: 'ArrowRight' },
+    expected: ACTIONS.NEXT_PHOTO,
+  },
+  {
+    label: 'EN KeyK',
+    event: { code: 'KeyK', key: 'k' },
+    expected: ACTIONS.PREV_PHOTO,
+  },
+  {
+    label: 'EN KeyJ',
+    event: { code: 'KeyJ', key: 'j' },
+    expected: ACTIONS.NEXT_PHOTO,
+  },
+  {
+    label: 'EN Space',
+    event: { code: 'Space', key: ' ' },
+    expected: ACTIONS.NEXT_PHOTO,
+  },
+  {
+    label: 'EN Shift+Space',
+    event: { code: 'Space', key: ' ', shiftKey: true },
+    expected: ACTIONS.PREV_PHOTO,
+  },
+  {
+    label: 'EN Home',
+    event: { code: 'Home', key: 'Home' },
+    expected: ACTIONS.FIRST_PHOTO,
+  },
+  {
+    label: 'EN End',
+    event: { code: 'End', key: 'End' },
+    expected: ACTIONS.LAST_PHOTO,
+  },
+  {
+    label: 'EN [',
+    event: { code: 'BracketLeft', key: '[' },
+    expected: ACTIONS.PREV_FOLDER,
+  },
+  {
+    label: 'EN ]',
+    event: { code: 'BracketRight', key: ']' },
+    expected: ACTIONS.NEXT_FOLDER,
+  },
+  {
+    label: 'EN KeyU',
+    event: { code: 'KeyU', key: 'u' },
+    expected: ACTIONS.NEXT_UNRATED,
+  },
+  {
+    label: 'EN Shift+KeyU',
+    event: { code: 'KeyU', key: 'U', shiftKey: true },
+    expected: ACTIONS.PREV_UNRATED,
+  },
+  {
+    label: 'EN KeyG',
+    event: { code: 'KeyG', key: 'g' },
+    expected: ACTIONS.TOGGLE_GRID_VIEW,
+  },
+  {
+    label: 'EN KeyL',
+    event: { code: 'KeyL', key: 'l' },
+    expected: ACTIONS.TOGGLE_FILES_VIEW,
+  },
+  {
+    label: 'EN Digit3',
+    event: { code: 'Digit3', key: '3' },
+    expected: ACTIONS.RATE_3,
+  },
+  {
+    label: 'EN Digit0',
+    event: { code: 'Digit0', key: '0' },
+    expected: ACTIONS.RATE_CLEAR,
+  },
+  {
+    label: 'EN KeyA',
+    event: { code: 'KeyA', key: 'a' },
+    expected: ACTIONS.TOGGLE_AUTO_ADVANCE,
+  },
+  {
+    label: 'EN Cmd+Z',
+    event: { code: 'KeyZ', key: 'z', metaKey: true },
+    expected: ACTIONS.UNDO,
+  },
+  {
+    label: 'EN Ctrl+Z',
+    event: { code: 'KeyZ', key: 'z', ctrlKey: true },
+    expected: ACTIONS.UNDO,
+  },
+  {
+    label: 'EN Shift+Cmd+Z',
+    event: { code: 'KeyZ', key: 'Z', metaKey: true, shiftKey: true },
+    expected: ACTIONS.REDO,
+  },
+  {
+    label: 'EN Shift+Ctrl+Z',
+    event: { code: 'KeyZ', key: 'Z', ctrlKey: true, shiftKey: true },
+    expected: ACTIONS.REDO,
+  },
+  {
+    label: 'EN KeyM',
+    event: { code: 'KeyM', key: 'm' },
+    expected: ACTIONS.FOCUS_NOTE,
+  },
+  {
+    label: 'EN KeyZ',
+    event: { code: 'KeyZ', key: 'z' },
+    expected: ACTIONS.TOGGLE_ZOOM,
+  },
+  {
+    label: 'EN + (Shift+=)',
+    event: { code: 'Equal', key: '+', shiftKey: true },
+    expected: ACTIONS.ZOOM_IN,
+  },
+  {
+    label: 'EN + (Numpad)',
+    event: { code: 'NumpadAdd', key: '+' },
+    expected: ACTIONS.ZOOM_IN,
+  },
+  {
+    label: 'EN -',
+    event: { code: 'Minus', key: '-' },
+    expected: ACTIONS.ZOOM_OUT,
+  },
+  {
+    label: 'EN - (Numpad)',
+    event: { code: 'NumpadSubtract', key: '-' },
+    expected: ACTIONS.ZOOM_OUT,
+  },
+  {
+    label: 'EN Shift+ArrowLeft',
+    event: { code: 'ArrowLeft', key: 'ArrowLeft', shiftKey: true },
+    expected: ACTIONS.PAN_LEFT,
+  },
+  {
+    label: 'EN Shift+ArrowRight',
+    event: { code: 'ArrowRight', key: 'ArrowRight', shiftKey: true },
+    expected: ACTIONS.PAN_RIGHT,
+  },
+  {
+    label: 'EN Shift+ArrowUp',
+    event: { code: 'ArrowUp', key: 'ArrowUp', shiftKey: true },
+    expected: ACTIONS.PAN_UP,
+  },
+  {
+    label: 'EN Shift+ArrowDown',
+    event: { code: 'ArrowDown', key: 'ArrowDown', shiftKey: true },
+    expected: ACTIONS.PAN_DOWN,
+  },
+  {
+    label: 'EN Shift+Digit4',
+    event: { code: 'Digit4', key: '$', shiftKey: true },
+    expected: ACTIONS.FILTER_RATING_4,
+  },
+  {
+    label: 'EN Shift+Digit0',
+    event: { code: 'Digit0', key: ')', shiftKey: true },
+    expected: ACTIONS.FILTER_UNRATED,
+  },
+  {
+    label: 'EN KeyE',
+    event: { code: 'KeyE', key: 'e' },
+    expected: ACTIONS.TOGGLE_FILTER_MODE,
+  },
+  {
+    label: 'EN Backslash',
+    event: { code: 'Backslash', key: '\\' },
+    expected: ACTIONS.CLEAR_FILTER,
+  },
+  {
+    label: 'EN Question',
+    event: { code: 'Slash', key: '?', shiftKey: true },
+    expected: ACTIONS.TOGGLE_HELP,
+  },
+  // Korean IME input state (same physical code, Hangul jamo or Process key)
+  {
+    label: 'KR KeyJ (jamo)',
+    event: { code: 'KeyJ', key: 'ㅓ' },
+    expected: ACTIONS.NEXT_PHOTO,
+  },
+  {
+    label: 'KR KeyK (Process)',
+    event: { code: 'KeyK', key: 'Process' },
+    expected: ACTIONS.PREV_PHOTO,
+  },
+  {
+    label: 'KR KeyG (jamo)',
+    event: { code: 'KeyG', key: 'ㅎ' },
+    expected: ACTIONS.TOGGLE_GRID_VIEW,
+  },
+  {
+    label: 'KR KeyL (jamo)',
+    event: { code: 'KeyL', key: 'ㅣ' },
+    expected: ACTIONS.TOGGLE_FILES_VIEW,
+  },
+  {
+    label: 'KR KeyA (jamo)',
+    event: { code: 'KeyA', key: 'ㅁ' },
+    expected: ACTIONS.TOGGLE_AUTO_ADVANCE,
+  },
+  {
+    label: 'KR KeyM (jamo)',
+    event: { code: 'KeyM', key: 'ㅡ' },
+    expected: ACTIONS.FOCUS_NOTE,
+  },
+  {
+    label: 'KR KeyZ (jamo)',
+    event: { code: 'KeyZ', key: 'ㅋ' },
+    expected: ACTIONS.TOGGLE_ZOOM,
+  },
+  {
+    label: 'KR KeyE (jamo)',
+    event: { code: 'KeyE', key: 'ㄷ' },
+    expected: ACTIONS.TOGGLE_FILTER_MODE,
+  },
+  {
+    label: 'KR KeyU (jamo)',
+    event: { code: 'KeyU', key: 'ㅕ' },
+    expected: ACTIONS.NEXT_UNRATED,
+  },
+  {
+    label: 'KR Shift+KeyU (jamo)',
+    event: { code: 'KeyU', key: 'ㅕ', shiftKey: true },
+    expected: ACTIONS.PREV_UNRATED,
+  },
+  {
+    label: 'KR Digit5 (Process)',
+    event: { code: 'Digit5', key: 'Process' },
+    expected: ACTIONS.RATE_5,
+  },
+  {
+    label: 'KR Shift+Digit2 (Process)',
+    event: { code: 'Digit2', key: 'Process', shiftKey: true },
+    expected: ACTIONS.FILTER_RATING_2,
+  },
+  {
+    label: 'KR Cmd+Z (jamo)',
+    event: { code: 'KeyZ', key: 'ㅋ', metaKey: true },
+    expected: ACTIONS.UNDO,
+  },
+  {
+    label: 'KR Backslash (won)',
+    event: { code: 'Backslash', key: '₩' },
+    expected: ACTIONS.CLEAR_FILTER,
+  },
+  {
+    label: 'KR Question',
+    event: { code: 'Slash', key: '?', shiftKey: true },
+    expected: ACTIONS.TOGGLE_HELP,
+  },
+];
+
+test('keymap: maps assumed S2 English and Korean IME keydown events to actions', () => {
+  for (const fixture of ASSUMED_S2_FIXTURES) {
+    assert.equal(
+      resolveKeyAction(fixture.event, { view: VIEWS.SINGLE }),
+      fixture.expected,
+      `Mismatch for fixture "${fixture.label}"`,
+    );
+  }
+
+  assert.equal(
+    resolveKeyAction({ code: 'Enter', key: 'Enter' }, { view: VIEWS.GRID }),
+    ACTIONS.OPEN_SINGLE_VIEW,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'Enter', key: 'Enter' }, { view: VIEWS.FILES }),
+    ACTIONS.OPEN_SINGLE_VIEW,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'Enter', key: 'Enter' }, { view: VIEWS.SINGLE }),
+    null,
+  );
+});
+
+test('keymap: ignores single keys in text inputs, modals, and when single-key shortcuts are disabled', () => {
+  // Text input allows only Esc and Cmd/Ctrl+Enter (when not composing).
+  assert.equal(
+    resolveKeyAction({ code: 'KeyJ', key: 'j' }, { isTextInput: true }),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'Digit3', key: '3' }, { isTextInput: true }),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'KeyZ', key: 'z', metaKey: true },
+      { isTextInput: true },
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'KeyZ', key: 'z', ctrlKey: true },
+      { isTextInput: true },
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'KeyZ', key: 'Z', metaKey: true, shiftKey: true },
+      { isTextInput: true },
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'KeyZ', key: 'Z', ctrlKey: true, shiftKey: true },
+      { isTextInput: true },
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'Escape', key: 'Escape' }, { isTextInput: true }),
+    ACTIONS.EXIT_NOTE,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'Enter', key: 'Enter', metaKey: true },
+      { isTextInput: true },
+    ),
+    ACTIONS.SAVE_NOTE_NEXT,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'Enter', key: 'Enter', ctrlKey: true },
+      { isTextInput: true },
+    ),
+    ACTIONS.SAVE_NOTE_NEXT,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'Enter', key: 'Enter', metaKey: true, isComposing: true },
+      { isTextInput: true },
+    ),
+    null,
+  );
+
+  // Modal allows only Esc.
+  assert.equal(
+    resolveKeyAction({ code: 'Escape', key: 'Escape' }, { isModalOpen: true }),
+    ACTIONS.CLOSE_MODAL,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'Digit1', key: '1' }, { isModalOpen: true }),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'ArrowRight', key: 'ArrowRight' },
+      { isModalOpen: true },
+    ),
+    null,
+  );
+
+  // Single-key disabled turns off character shortcuts while keeping arrows and Cmd/Ctrl+Z.
+  assert.equal(
+    resolveKeyAction({ code: 'Digit1', key: '1' }, { singleKeyDisabled: true }),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'KeyG', key: 'g' }, { singleKeyDisabled: true }),
+    null,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'ArrowRight', key: 'ArrowRight' },
+      { singleKeyDisabled: true },
+    ),
+    ACTIONS.NEXT_PHOTO,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'KeyZ', key: 'z', ctrlKey: true },
+      { singleKeyDisabled: true },
+    ),
+    ACTIONS.UNDO,
+  );
+});
+
+test('keymap: distinguishes Shift+digit from plain digit and leaves unassigned keys unbound', () => {
+  for (let digit = 1; digit <= 5; digit += 1) {
+    assert.equal(
+      resolveKeyAction({ code: `Digit${digit}`, key: String(digit) }),
+      `rate-${digit}`,
+    );
+    assert.equal(
+      resolveKeyAction({ code: `Digit${digit}`, key: '!', shiftKey: true }),
+      `filter-rating-${digit}`,
+    );
+  }
+  assert.equal(
+    resolveKeyAction({ code: 'Digit0', key: '0' }),
+    ACTIONS.RATE_CLEAR,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'Digit0', key: ')', shiftKey: true }),
+    ACTIONS.FILTER_UNRATED,
+  );
+
+  const primaryAndAltMods = [
+    { metaKey: true },
+    { ctrlKey: true },
+    { altKey: true },
+  ];
+  const primaryMods = [{ metaKey: true }, { ctrlKey: true }];
+  const unassigned = [
+    // Cmd/Ctrl/Alt + digits (0-5)
+    ...[0, 1, 2, 3, 4, 5].flatMap((digit) =>
+      primaryAndAltMods.map((mod) => ({
+        code: `Digit${digit}`,
+        key: String(digit),
+        ...mod,
+      })),
+    ),
+    // Cmd/Ctrl/Alt + arrows (all four directions)
+    ...['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].flatMap((arrow) =>
+      primaryAndAltMods.map((mod) => ({
+        code: arrow,
+        key: arrow,
+        ...mod,
+      })),
+    ),
+    // Cmd/Ctrl + '+', '-', '0', 'F', 'L', 'S', 'W', 'R'
+    ...primaryMods.flatMap((mod) => [
+      { code: 'Equal', key: '+', shiftKey: true, ...mod },
+      { code: 'NumpadAdd', key: '+', ...mod },
+      { code: 'Minus', key: '-', ...mod },
+      { code: 'Digit0', key: '0', ...mod },
+      { code: 'KeyF', key: 'f', ...mod },
+      { code: 'KeyL', key: 'l', ...mod },
+      { code: 'KeyS', key: 's', ...mod },
+      { code: 'KeyW', key: 'w', ...mod },
+      { code: 'KeyR', key: 'r', ...mod },
+    ]),
+    // Standalone unassigned keys
+    { code: 'Backspace', key: 'Backspace' },
+    { code: 'Delete', key: 'Delete' },
+    { code: 'Slash', key: '/' },
+    { code: 'Quote', key: "'" },
+    { code: 'Escape', key: 'Escape' },
+    { code: 'ArrowUp', key: 'ArrowUp' },
+    { code: 'ArrowDown', key: 'ArrowDown' },
+    { code: 'Enter', key: 'Enter', metaKey: true },
+    { code: 'Enter', key: 'Enter', ctrlKey: true },
+  ];
+
+  for (const event of unassigned) {
+    assert.equal(resolveKeyAction(event, { view: VIEWS.SINGLE }), null);
+  }
+});
+
+// ============================================================================
+// core/queue
+// ============================================================================
+
+test('queue: calculates pool size as min(hardwareConcurrency - 1, 4) with minimum 1', () => {
+  assert.equal(MIN_POOL_SIZE, 1);
+  assert.equal(MAX_POOL_SIZE, 4);
+  assert.equal(MAX_CONCURRENT_HEIC, 2);
+  assert.equal(NEARBY_SCREENS, 2);
+
+  assert.equal(calculatePoolSize(undefined), 1);
+  assert.equal(calculatePoolSize(1), 1);
+  assert.equal(calculatePoolSize(2), 1);
+  assert.equal(calculatePoolSize(3), 2);
+  assert.equal(calculatePoolSize(4), 3);
+  assert.equal(calculatePoolSize(5), 4);
+  assert.equal(calculatePoolSize(16), 4);
+});
+
+test('queue: creates normalized path index from ordered paths', () => {
+  const nfcPath = '여행/광장_사진.JPG'.normalize('NFC');
+  const nfdPath = '여행/광장_사진.JPG'.normalize('NFD');
+  assert.notEqual(nfdPath, nfcPath);
+
+  const indexByPath = createPathIndex([
+    nfdPath,
+    'day1\\sub\\IMG_0002.HEIC',
+    'day2/IMG_0003.JPG',
+  ]);
+
+  assert.ok(indexByPath instanceof Map);
+  assert.equal(indexByPath.size, 3);
+  assert.equal(indexByPath.get(nfcPath), 0);
+  assert.equal(indexByPath.get('day1/sub/IMG_0002.HEIC'), 1);
+  assert.equal(indexByPath.get('day2/IMG_0003.JPG'), 2);
+  assert.equal(indexByPath.has(nfdPath), false);
+});
+
+test('queue: dequeues P0 through P3 in priority order with distance and direction ordering inside each tier', () => {
+  const orderedPaths = Array.from(
+    { length: 30 },
+    (_, index) => `p${index}.heic`,
+  );
+  const indexByPath = createPathIndex(orderedPaths);
+  const context = {
+    anchorIndex: 10,
+    direction: 1,
+    visibleStart: 9,
+    visibleEnd: 12,
+    nearbyStart: 6,
+    nearbyEnd: 15,
+    indexByPath,
+  };
+
+  const batchTasks = [
+    { path: 'p25.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P3 far forward (dist 15)
+    { path: 'p2.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P3 backward (dist 8)
+    { path: 'p18.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P3 forward (dist 8)
+    { path: 'p8.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P2 backward (dist 2)
+    { path: 'p13.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P2 forward (dist 3)
+    { path: 'p12.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P2 forward (dist 2)
+    { path: 'p11.heic', kind: TASK_KINDS.FULL, isHeic: true }, // P2 next-in-direction full
+    { path: 'p9.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P1 backward (dist 1)
+    { path: 'p11.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P1 forward (dist 1)
+    { path: 'p10.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P1 anchor (dist 0)
+    { path: 'p10.heic', kind: TASK_KINDS.FULL, isHeic: true }, // P0 anchor full
+  ];
+
+  let state = createQueueState({ maxConcurrency: 20, maxHeicConcurrency: 20 });
+  state = enqueueTasks(state, batchTasks, context);
+  const batchPending = listPendingTasks(state);
+
+  const drained = [];
+  while (true) {
+    const next = dequeueNextTask(state);
+    if (!next.task) break;
+    drained.push(`${next.task.priority}:${next.task.kind}:${next.task.path}`);
+    state = next.state;
+  }
+
+  assert.deepEqual(drained, [
+    '0:full:p10.heic',
+    '1:thumb:p10.heic',
+    '1:thumb:p11.heic',
+    '1:thumb:p9.heic',
+    '2:full:p11.heic',
+    '2:thumb:p12.heic',
+    '2:thumb:p13.heic',
+    '2:thumb:p8.heic',
+    '3:thumb:p18.heic',
+    '3:thumb:p2.heic',
+    '3:thumb:p25.heic',
+  ]);
+
+  // Deterministic coprime-stride permutation mixes P0-P3, full/thumb, and near/far tasks on both sides of the anchor.
+  const shuffledTasks = batchTasks.map(
+    (_, index) => batchTasks[(index * 3 + 3) % batchTasks.length],
+  );
+
+  let singleState = createQueueState({
+    maxConcurrency: 20,
+    maxHeicConcurrency: 20,
+  });
+  for (const task of shuffledTasks) {
+    singleState = enqueueTask(singleState, task, context);
+  }
+  assert.deepEqual(listPendingTasks(singleState), batchPending);
+
+  for (const chunkSize of [3, 6]) {
+    let chunkedState = createQueueState({
+      maxConcurrency: 20,
+      maxHeicConcurrency: 20,
+    });
+    for (let offset = 0; offset < shuffledTasks.length; offset += chunkSize) {
+      chunkedState = enqueueTasks(
+        chunkedState,
+        shuffledTasks.slice(offset, offset + chunkSize),
+        context,
+      );
+    }
+    assert.deepEqual(listPendingTasks(chunkedState), batchPending);
+  }
+
+  // Within P2, next-photo full pre-decode precedes same-tier thumbnails even when thumbnails were enqueued first.
+  const p2Context = {
+    anchorIndex: 10,
+    direction: 1,
+    visibleStart: 10,
+    visibleEnd: 11,
+    nearbyStart: 8,
+    nearbyEnd: 13,
+    indexByPath,
+  };
+  let p2State = createQueueState({
+    maxConcurrency: 10,
+    maxHeicConcurrency: 10,
+  });
+  p2State = enqueueTasks(
+    p2State,
+    [
+      { path: 'p11.heic', kind: TASK_KINDS.THUMB, isHeic: false },
+      { path: 'p12.heic', kind: TASK_KINDS.THUMB, isHeic: false },
+    ],
+    p2Context,
+  );
+  p2State = enqueueTask(
+    p2State,
+    { path: 'p11.heic', kind: TASK_KINDS.FULL, isHeic: true },
+    p2Context,
+  );
+
+  const p2Drained = [];
+  while (true) {
+    const next = dequeueNextTask(p2State);
+    if (!next.task) break;
+    p2Drained.push(`${next.task.priority}:${next.task.kind}:${next.task.path}`);
+    p2State = next.state;
+  }
+
+  assert.deepEqual(p2Drained, [
+    '2:full:p11.heic',
+    '2:thumb:p11.heic',
+    '2:thumb:p12.heic',
+  ]);
+});
+
+test('queue: reprioritizes on anchor move, demotes off-screen thumbs to P3, and discards stale full tasks', () => {
+  const orderedPaths = Array.from(
+    { length: 20 },
+    (_, index) => `p${index}.heic`,
+  );
+  const indexByPath = createPathIndex(orderedPaths);
+  const initialContext = {
+    anchorIndex: 2,
+    direction: 1,
+    visibleStart: 1,
+    visibleEnd: 4,
+    nearbyStart: 0,
+    nearbyEnd: 6,
+    indexByPath,
+  };
+
+  let state = createQueueState();
+  state = enqueueTasks(
+    state,
+    [
+      { path: 'p2.heic', kind: TASK_KINDS.FULL, isHeic: true },
+      { path: 'p3.heic', kind: TASK_KINDS.FULL, isHeic: true },
+      { path: 'p2.heic', kind: TASK_KINDS.THUMB, isHeic: true },
+      { path: 'p15.heic', kind: TASK_KINDS.THUMB, isHeic: true },
+    ],
+    initialContext,
+  );
+
+  assert.equal(
+    classifyTaskPriority(
+      { path: 'p2.heic', kind: TASK_KINDS.FULL },
+      initialContext,
+    ),
+    PRIORITIES.P0,
+  );
+  assert.equal(getPendingCount(state), 4);
+
+  // Move anchor far forward to index 15.
+  const movedContext = {
+    anchorIndex: 15,
+    direction: 1,
+    visibleStart: 14,
+    visibleEnd: 17,
+    nearbyStart: 12,
+    nearbyEnd: 19,
+    indexByPath,
+  };
+
+  const reprioritized = reprioritizeQueue(state, movedContext);
+  const pending = listPendingTasks(reprioritized);
+
+  // Original state was not mutated.
+  assert.equal(getPendingCount(state), 4);
+
+  // Both stale full-decode tasks (p2, p3) were discarded; p2 thumb was demoted to P3; p15 promoted to P1.
+  assert.deepEqual(
+    pending.map((item) => [item.priority, item.kind, item.path]),
+    [
+      [PRIORITIES.P1, TASK_KINDS.THUMB, 'p15.heic'],
+      [PRIORITIES.P3, TASK_KINDS.THUMB, 'p2.heic'],
+    ],
+  );
+});
+
+test('queue: enforces HEIC concurrency cap, pool size limit, and task deduplication', () => {
+  const orderedPaths = ['a.heic', 'b.heic', 'c.heic', 'd.jpg', 'e.jpg'];
+  const context = {
+    anchorIndex: 0,
+    direction: 1,
+    visibleStart: 0,
+    visibleEnd: 5,
+    indexByPath: createPathIndex(orderedPaths),
+  };
+
+  let state = createQueueState({ maxConcurrency: 4, maxHeicConcurrency: 2 });
+  state = enqueueTasks(
+    state,
+    [
+      { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true },
+      { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true }, // duplicate in batch
+      { path: 'a.heic', kind: TASK_KINDS.THUMB, isHeic: true }, // different kind allowed
+      { path: 'b.heic', kind: TASK_KINDS.THUMB, isHeic: true },
+      { path: 'c.heic', kind: TASK_KINDS.THUMB, isHeic: true },
+      { path: 'd.jpg', kind: TASK_KINDS.THUMB, isHeic: false },
+      { path: 'e.jpg', kind: TASK_KINDS.THUMB, isHeic: false },
+    ],
+    context,
+  );
+  // Duplicate against pending key is ignored.
+  state = enqueueTask(
+    state,
+    { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true },
+    context,
+  );
+  assert.equal(getPendingCount(state), 6);
+
+  // Dispatch 1: a.heic FULL (HEIC #1)
+  let step = dequeueNextTask(state);
+  assert.equal(step.task.key, createTaskKey('a.heic', TASK_KINDS.FULL));
+  state = step.state;
+
+  // Duplicate against running task is ignored.
+  state = enqueueTask(
+    state,
+    { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true },
+    context,
+  );
+  assert.equal(getPendingCount(state), 5);
+
+  // Dispatch 2: a.heic THUMB (HEIC #2 -> HEIC cap reached)
+  step = dequeueNextTask(state);
+  assert.equal(step.task.key, createTaskKey('a.heic', TASK_KINDS.THUMB));
+  state = step.state;
+  assert.equal(state.runningHeicCount, 2);
+
+  // Dispatch 3 & 4: HEIC cap skips b.heic/c.heic and runs non-HEIC d.jpg and e.jpg.
+  step = dequeueNextTask(state);
+  assert.equal(step.task.path, 'd.jpg');
+  state = step.state;
+
+  step = dequeueNextTask(state);
+  assert.equal(step.task.path, 'e.jpg');
+  state = step.state;
+  assert.equal(state.running.size, 4);
+  assert.equal(state.runningHeicCount, 2);
+
+  // Pool full: nothing dequeued until a running task finishes.
+  assert.equal(dequeueNextTask(state).task, null);
+
+  // Completing a non-HEIC task frees a pool slot, but HEIC cap still blocks remaining HEIC tasks.
+  state = completeTask(state, createTaskKey('d.jpg', TASK_KINDS.THUMB));
+  assert.equal(dequeueNextTask(state).task, null);
+
+  // Completing a HEIC task allows the next HEIC task to run.
+  state = completeTask(state, createTaskKey('a.heic', TASK_KINDS.FULL));
+  step = dequeueNextTask(state);
+  assert.equal(step.task.path, 'b.heic');
+
+  // Pool size cap blocks non-HEIC pending tasks when maxConcurrency is reached, then resumes on completion.
+  const nonHeicPaths = ['n1.jpg', 'n2.jpg', 'n3.jpg'];
+  const nonHeicContext = {
+    anchorIndex: 0,
+    direction: 1,
+    visibleStart: 0,
+    visibleEnd: 3,
+    indexByPath: createPathIndex(nonHeicPaths),
+  };
+  let poolState = createQueueState({
+    maxConcurrency: 2,
+    maxHeicConcurrency: 2,
+  });
+  poolState = enqueueTasks(
+    poolState,
+    nonHeicPaths.map((path) => ({
+      path,
+      kind: TASK_KINDS.THUMB,
+      isHeic: false,
+    })),
+    nonHeicContext,
+  );
+
+  let poolStep = dequeueNextTask(poolState);
+  assert.equal(poolStep.task.path, 'n1.jpg');
+  poolState = poolStep.state;
+
+  poolStep = dequeueNextTask(poolState);
+  assert.equal(poolStep.task.path, 'n2.jpg');
+  poolState = poolStep.state;
+
+  assert.equal(poolState.running.size, 2);
+  assert.equal(dequeueNextTask(poolState).task, null);
+
+  poolState = completeTask(
+    poolState,
+    createTaskKey('n1.jpg', TASK_KINDS.THUMB),
+  );
+  poolStep = dequeueNextTask(poolState);
+  assert.equal(poolStep.task.path, 'n3.jpg');
+});
+
+test('queue: records reprioritization elapsed time for 5,000 pending tasks', () => {
+  const count = 5000;
+  const orderedPaths = Array.from(
+    { length: count },
+    (_, index) => `day1/IMG_${index}.JPG`,
+  );
+  const indexByPath = createPathIndex(orderedPaths);
+  const tasks = orderedPaths.map((path) => ({
+    path,
+    kind: TASK_KINDS.THUMB,
+    isHeic: false,
+  }));
+
+  const initialContext = {
+    anchorIndex: 0,
+    direction: 1,
+    visibleStart: 0,
+    visibleEnd: 20,
+    indexByPath,
+  };
+  const movedContext = {
+    anchorIndex: 2500,
+    direction: -1,
+    visibleStart: 2490,
+    visibleEnd: 2510,
+    indexByPath,
+  };
+
+  const state = enqueueTasks(createQueueState(), tasks, initialContext);
+  const start = performance.now();
+  const reprioritized = reprioritizeQueue(state, movedContext);
+  const elapsedMs = performance.now() - start;
+
+  assert.equal(getPendingCount(reprioritized), count);
+  assert.equal(dequeueNextTask(reprioritized).task.path, 'day1/IMG_2500.JPG');
+  console.log(
+    `Queue reprioritization benchmark (5,000 tasks): ${elapsedMs.toFixed(2)}ms`,
+  );
+});
+
+// ============================================================================
+// Runner
+// ============================================================================
+
+let passed = 0;
+let failed = 0;
+
+for (const testCase of cases) {
+  try {
+    await testCase.fn();
+    passed += 1;
+  } catch (error) {
+    failed += 1;
+    console.error(`FAIL: ${testCase.name}`);
+    console.error(error);
+  }
+}
+
+if (failed > 0) {
+  console.error(
+    `Photo review core tests failed (${failed} failed, ${passed} passed).`,
+  );
+  process.exitCode = 1;
+} else {
+  console.log(`Photo review core tests passed (${passed} cases).`);
+}

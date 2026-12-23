@@ -1,0 +1,313 @@
+export const FILMSTRIP_TILE_SIZE = 72;
+export const GRID_TILE_SIZE_SMALL = 112;
+export const GRID_TILE_SIZE_MEDIUM = 160;
+export const VIRTUAL_OVERSCAN_SCREENS = 1;
+export const MIN_OBJECT_URL_LIMIT = 600;
+export const OBJECT_URL_SCREEN_MULTIPLIER = 5;
+export const MAX_ZOOM_SCALE = 4;
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeZero(value) {
+  return value === 0 ? 0 : value;
+}
+
+export function getHorizontalVisibleRange({
+  totalCount,
+  scrollLeft,
+  viewportWidth,
+  itemSize = FILMSTRIP_TILE_SIZE,
+  gap = 0,
+  overscanScreens = VIRTUAL_OVERSCAN_SCREENS,
+}) {
+  if (totalCount <= 0 || viewportWidth <= 0 || itemSize <= 0) {
+    return {
+      visibleStart: 0,
+      visibleEnd: 0,
+      renderStart: 0,
+      renderEnd: 0,
+      visibleCount: 0,
+      itemsPerScreen: 0,
+      totalSize: 0,
+    };
+  }
+
+  const stride = itemSize + gap;
+  const totalSize = totalCount * itemSize + Math.max(0, totalCount - 1) * gap;
+  const scroll = Math.max(0, scrollLeft);
+
+  const visibleStart = clamp(
+    Math.floor((scroll - itemSize) / stride) + 1,
+    0,
+    totalCount,
+  );
+  const visibleEnd = clamp(
+    Math.ceil((scroll + viewportWidth) / stride),
+    visibleStart,
+    totalCount,
+  );
+
+  const itemsPerScreen = Math.max(1, Math.ceil(viewportWidth / stride));
+  const overscanCount = itemsPerScreen * overscanScreens;
+  const renderStart = Math.max(0, visibleStart - overscanCount);
+  const renderEnd = Math.min(totalCount, visibleEnd + overscanCount);
+
+  return {
+    visibleStart,
+    visibleEnd,
+    renderStart,
+    renderEnd,
+    visibleCount: visibleEnd - visibleStart,
+    itemsPerScreen,
+    totalSize,
+  };
+}
+
+export function getGridVisibleRange({
+  totalCount,
+  scrollTop,
+  viewportWidth,
+  viewportHeight,
+  itemSize = GRID_TILE_SIZE_MEDIUM,
+  gap = 0,
+  overscanScreens = VIRTUAL_OVERSCAN_SCREENS,
+}) {
+  if (
+    totalCount <= 0 ||
+    viewportWidth <= 0 ||
+    viewportHeight <= 0 ||
+    itemSize <= 0
+  ) {
+    return {
+      columns: 0,
+      totalRows: 0,
+      visibleStartRow: 0,
+      visibleEndRow: 0,
+      renderStartRow: 0,
+      renderEndRow: 0,
+      visibleStart: 0,
+      visibleEnd: 0,
+      renderStart: 0,
+      renderEnd: 0,
+      visibleCount: 0,
+      itemsPerScreen: 0,
+      totalHeight: 0,
+    };
+  }
+
+  const stride = itemSize + gap;
+  const columns = Math.max(1, Math.floor((viewportWidth + gap) / stride));
+  const totalRows = Math.ceil(totalCount / columns);
+  const totalHeight = totalRows * itemSize + Math.max(0, totalRows - 1) * gap;
+  const scroll = Math.max(0, scrollTop);
+
+  const visibleStartRow = clamp(
+    Math.floor((scroll - itemSize) / stride) + 1,
+    0,
+    totalRows,
+  );
+  const visibleEndRow = clamp(
+    Math.ceil((scroll + viewportHeight) / stride),
+    visibleStartRow,
+    totalRows,
+  );
+
+  const rowsPerScreen = Math.max(1, Math.ceil(viewportHeight / stride));
+  const overscanRows = rowsPerScreen * overscanScreens;
+  const renderStartRow = Math.max(0, visibleStartRow - overscanRows);
+  const renderEndRow = Math.min(totalRows, visibleEndRow + overscanRows);
+
+  const visibleStart = Math.min(totalCount, visibleStartRow * columns);
+  const visibleEnd = Math.min(totalCount, visibleEndRow * columns);
+  const renderStart = Math.min(totalCount, renderStartRow * columns);
+  const renderEnd = Math.min(totalCount, renderEndRow * columns);
+
+  return {
+    columns,
+    totalRows,
+    visibleStartRow,
+    visibleEndRow,
+    renderStartRow,
+    renderEndRow,
+    visibleStart,
+    visibleEnd,
+    renderStart,
+    renderEnd,
+    visibleCount: visibleEnd - visibleStart,
+    itemsPerScreen: rowsPerScreen * columns,
+    totalHeight,
+  };
+}
+
+export function calculateObjectUrlLimit(itemsPerScreen) {
+  const safeCount = Number.isFinite(itemsPerScreen)
+    ? Math.max(0, Math.ceil(itemsPerScreen))
+    : 0;
+  return Math.max(
+    MIN_OBJECT_URL_LIMIT,
+    safeCount * OBJECT_URL_SCREEN_MULTIPLIER,
+  );
+}
+
+export function getFitScale(
+  imageWidth,
+  imageHeight,
+  viewportWidth,
+  viewportHeight,
+) {
+  if (
+    imageWidth <= 0 ||
+    imageHeight <= 0 ||
+    viewportWidth <= 0 ||
+    viewportHeight <= 0
+  ) {
+    throw new RangeError(
+      'Image and viewport dimensions must be positive numbers.',
+    );
+  }
+  return Math.min(viewportWidth / imageWidth, viewportHeight / imageHeight);
+}
+
+export function getZoomBounds({
+  imageWidth,
+  imageHeight,
+  viewportWidth,
+  viewportHeight,
+  maxScale = MAX_ZOOM_SCALE,
+}) {
+  const fitScale = getFitScale(
+    imageWidth,
+    imageHeight,
+    viewportWidth,
+    viewportHeight,
+  );
+  const minScale = Math.min(fitScale, maxScale);
+  return { fitScale, minScale, maxScale };
+}
+
+export function clampViewportTransform({
+  scale,
+  panX = 0,
+  panY = 0,
+  imageWidth,
+  imageHeight,
+  viewportWidth,
+  viewportHeight,
+  maxScale = MAX_ZOOM_SCALE,
+}) {
+  const { fitScale, minScale } = getZoomBounds({
+    imageWidth,
+    imageHeight,
+    viewportWidth,
+    viewportHeight,
+    maxScale,
+  });
+
+  const clampedScale = clamp(scale, minScale, maxScale);
+  const maxPanX = Math.max(0, (imageWidth * clampedScale - viewportWidth) / 2);
+  const maxPanY = Math.max(
+    0,
+    (imageHeight * clampedScale - viewportHeight) / 2,
+  );
+
+  return {
+    scale: clampedScale,
+    panX: normalizeZero(clamp(panX, -maxPanX, maxPanX)),
+    panY: normalizeZero(clamp(panY, -maxPanY, maxPanY)),
+    fitScale,
+    minScale,
+    maxScale,
+    maxPanX,
+    maxPanY,
+  };
+}
+
+export function getNormalizedCenter({
+  scale,
+  panX,
+  panY,
+  imageWidth,
+  imageHeight,
+}) {
+  const renderedWidth = imageWidth * scale;
+  const renderedHeight = imageHeight * scale;
+  const x = renderedWidth > 0 ? clamp(0.5 - panX / renderedWidth, 0, 1) : 0.5;
+  const y = renderedHeight > 0 ? clamp(0.5 - panY / renderedHeight, 0, 1) : 0.5;
+  return { x, y };
+}
+
+export function panFromNormalizedCenter({
+  normalizedCenter,
+  scale,
+  imageWidth,
+  imageHeight,
+}) {
+  return {
+    panX: normalizeZero((0.5 - normalizedCenter.x) * imageWidth * scale),
+    panY: normalizeZero((0.5 - normalizedCenter.y) * imageHeight * scale),
+  };
+}
+
+export function preserveViewportOnPhotoChange({
+  scale,
+  panX = 0,
+  panY = 0,
+  isFit = false,
+  prevImageWidth,
+  prevImageHeight,
+  nextImageWidth,
+  nextImageHeight,
+  viewportWidth,
+  viewportHeight,
+  maxScale = MAX_ZOOM_SCALE,
+}) {
+  const normalizedCenter = getNormalizedCenter({
+    scale,
+    panX,
+    panY,
+    imageWidth: prevImageWidth,
+    imageHeight: prevImageHeight,
+  });
+
+  const { fitScale: nextFitScale, minScale: nextMinScale } = getZoomBounds({
+    imageWidth: nextImageWidth,
+    imageHeight: nextImageHeight,
+    viewportWidth,
+    viewportHeight,
+    maxScale,
+  });
+
+  const targetScale = isFit
+    ? nextFitScale
+    : clamp(scale, nextMinScale, maxScale);
+  const rawPan = panFromNormalizedCenter({
+    normalizedCenter,
+    scale: targetScale,
+    imageWidth: nextImageWidth,
+    imageHeight: nextImageHeight,
+  });
+
+  const clamped = clampViewportTransform({
+    scale: targetScale,
+    panX: rawPan.panX,
+    panY: rawPan.panY,
+    imageWidth: nextImageWidth,
+    imageHeight: nextImageHeight,
+    viewportWidth,
+    viewportHeight,
+    maxScale,
+  });
+
+  return {
+    ...clamped,
+    normalizedCenter: getNormalizedCenter({
+      scale: clamped.scale,
+      panX: clamped.panX,
+      panY: clamped.panY,
+      imageWidth: nextImageWidth,
+      imageHeight: nextImageHeight,
+    }),
+  };
+}
