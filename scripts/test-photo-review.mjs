@@ -92,6 +92,22 @@ import {
   listPendingTasks,
   reprioritizeQueue,
 } from '../site/tools/photo-review/core/queue.js';
+import {
+  READ_ONLY_REASONS,
+  SAVE_STATUSES,
+  resolveSaveStatus,
+} from '../site/tools/photo-review/core/status.js';
+import {
+  applyPhotoUpdate,
+  countRatedEntries,
+  countStoredEntries,
+  findFirstUnratedIndex,
+  getLatestTimestamp,
+  prepareExportRecord,
+  resolveAlbumIdentification,
+  resolveInitialPhotoIndex,
+  selectBestAlbumMatch,
+} from '../site/tools/photo-review/core/session.js';
 
 const cases = [];
 
@@ -2209,6 +2225,471 @@ test('queue: records reprioritization elapsed time for 5,000 pending tasks', () 
   assert.equal(dequeueNextTask(reprioritized).task.path, 'day1/IMG_2500.JPG');
   console.log(
     `Queue reprioritization benchmark (5,000 tasks): ${elapsedMs.toFixed(2)}ms`,
+  );
+});
+
+// ============================================================================
+// core/status
+// ============================================================================
+
+test('status: exports all six save statuses and read-only reasons', () => {
+  assert.deepEqual(SAVE_STATUSES, {
+    SAVED_TO_FOLDER: 'saved-to-folder',
+    SAVING: 'saving',
+    SAVED_IN_BROWSER: 'saved-in-browser',
+    PERMISSION_NEEDED: 'permission-needed',
+    ERROR: 'error',
+    READ_ONLY: 'read-only',
+  });
+  assert.deepEqual(READ_ONLY_REASONS, {
+    FUTURE_VERSION: 'future-version',
+    OTHER_TAB: 'other-tab',
+  });
+});
+
+test('status: resolves read-only for each reason and prioritizes it over unexported counts', () => {
+  assert.deepEqual(
+    resolveSaveStatus({
+      readOnlyReason: READ_ONLY_REASONS.FUTURE_VERSION,
+      unexportedCount: 0,
+    }),
+    {
+      status: SAVE_STATUSES.READ_ONLY,
+      readOnlyReason: READ_ONLY_REASONS.FUTURE_VERSION,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: false,
+    },
+  );
+
+  assert.deepEqual(
+    resolveSaveStatus({
+      readOnlyReason: READ_ONLY_REASONS.OTHER_TAB,
+      unexportedCount: 150,
+    }),
+    {
+      status: SAVE_STATUSES.READ_ONLY,
+      readOnlyReason: READ_ONLY_REASONS.OTHER_TAB,
+      unexportedCount: 0,
+      isWarning: false,
+      needsLeaveConfirmation: false,
+    },
+  );
+
+  assert.throws(() =>
+    resolveSaveStatus({ readOnlyReason: 'unknown-reason', unexportedCount: 1 }),
+  );
+});
+
+test('status: resolves saved-in-browser threshold and leave confirmation at 0, 1, 100, and 101', () => {
+  assert.deepEqual(resolveSaveStatus({ unexportedCount: 0 }), {
+    status: SAVE_STATUSES.SAVED_IN_BROWSER,
+    readOnlyReason: null,
+    unexportedCount: 0,
+    isWarning: false,
+    needsLeaveConfirmation: false,
+  });
+
+  assert.deepEqual(resolveSaveStatus({ unexportedCount: 1 }), {
+    status: SAVE_STATUSES.SAVED_IN_BROWSER,
+    readOnlyReason: null,
+    unexportedCount: 1,
+    isWarning: false,
+    needsLeaveConfirmation: true,
+  });
+
+  assert.deepEqual(
+    resolveSaveStatus({ unexportedCount: UNEXPORTED_WARNING_THRESHOLD }),
+    {
+      status: SAVE_STATUSES.SAVED_IN_BROWSER,
+      readOnlyReason: null,
+      unexportedCount: 100,
+      isWarning: false,
+      needsLeaveConfirmation: true,
+    },
+  );
+
+  assert.deepEqual(
+    resolveSaveStatus({ unexportedCount: UNEXPORTED_WARNING_THRESHOLD + 1 }),
+    {
+      status: SAVE_STATUSES.SAVED_IN_BROWSER,
+      readOnlyReason: null,
+      unexportedCount: 101,
+      isWarning: true,
+      needsLeaveConfirmation: true,
+    },
+  );
+});
+
+// ============================================================================
+// core/session
+// ============================================================================
+
+test('session: applyPhotoUpdate follows empty omission, no-op preservation, and cleared rating retention', () => {
+  const base = createEmptyRecord({
+    albumId: 'album-edit',
+    rootName: 'Trip',
+    savedAt: '2026-12-23T01:00:00.000Z',
+  });
+  const photo = {
+    relPath: 'day1/IMG_0001.JPG',
+    size: 1200,
+    lastModified: 1766400000000,
+  };
+
+  // Unrecorded photo with empty rating and note is not added.
+  const emptyResult = applyPhotoUpdate(
+    base,
+    photo,
+    { rating: null, note: '' },
+    '2026-12-23T01:01:00.000Z',
+  );
+  assert.equal(emptyResult.changed, false);
+  assert.equal(emptyResult.entry, null);
+  assert.deepEqual(emptyResult.record.photos, {});
+  assert.equal(emptyResult.record.savedAt, '2026-12-23T01:00:00.000Z');
+
+  // Setting a rating creates the entry without mutating input.
+  const rated = applyPhotoUpdate(
+    base,
+    photo,
+    { rating: 4 },
+    '2026-12-23T01:02:00.000Z',
+  );
+  assert.equal(rated.changed, true);
+  assert.deepEqual(base.photos, {});
+  assert.deepEqual(rated.record.photos['day1/IMG_0001.JPG'], {
+    rating: 4,
+    note: '',
+    size: 1200,
+    lastModified: 1766400000000,
+    updatedAt: '2026-12-23T01:02:00.000Z',
+  });
+  assert.equal(rated.record.savedAt, '2026-12-23T01:00:00.000Z');
+
+  // Re-applying the same rating does not touch updatedAt or savedAt.
+  const sameRating = applyPhotoUpdate(
+    rated.record,
+    photo,
+    { rating: 4 },
+    '2026-12-23T01:03:00.000Z',
+  );
+  assert.equal(sameRating.changed, false);
+  assert.equal(
+    sameRating.record.photos['day1/IMG_0001.JPG'].updatedAt,
+    '2026-12-23T01:02:00.000Z',
+  );
+  assert.equal(sameRating.record.savedAt, '2026-12-23T01:00:00.000Z');
+
+  // Updating note keeps existing rating and updates timestamp without changing savedAt.
+  const noted = applyPhotoUpdate(
+    rated.record,
+    photo,
+    { note: 'good light' },
+    '2026-12-23T01:04:00.000Z',
+  );
+  assert.equal(noted.changed, true);
+  assert.equal(noted.record.photos['day1/IMG_0001.JPG'].rating, 4);
+  assert.equal(noted.record.photos['day1/IMG_0001.JPG'].note, 'good light');
+  assert.equal(
+    noted.record.photos['day1/IMG_0001.JPG'].updatedAt,
+    '2026-12-23T01:04:00.000Z',
+  );
+  assert.equal(noted.record.savedAt, '2026-12-23T01:00:00.000Z');
+
+  // Clearing rating and note on a previously recorded photo retains the tombstone entry without changing savedAt.
+  const cleared = applyPhotoUpdate(
+    noted.record,
+    photo,
+    { rating: null, note: '' },
+    '2026-12-23T01:05:00.000Z',
+  );
+  assert.equal(cleared.changed, true);
+  assert.deepEqual(cleared.record.photos['day1/IMG_0001.JPG'], {
+    rating: null,
+    note: '',
+    size: 1200,
+    lastModified: 1766400000000,
+    updatedAt: '2026-12-23T01:05:00.000Z',
+  });
+  assert.equal(cleared.record.savedAt, '2026-12-23T01:00:00.000Z');
+});
+
+test('session: resolves album identification in strict priority order', () => {
+  const scannedPhotos = Array.from({ length: 10 }, (_, index) => ({
+    relPath: `day1/IMG_${index}.JPG`,
+    size: 1000 + index,
+  }));
+
+  const storedAuto = {
+    albumId: 'album-auto',
+    photoList: scannedPhotos.slice(0, 9),
+    record: makeRecord({ albumId: 'album-auto', rootName: 'AutoFolder' }),
+    updatedAt: '2026-12-23T02:00:00.000Z',
+  };
+  const storedCandidate = {
+    albumId: 'album-candidate',
+    photoList: scannedPhotos.slice(0, 4),
+    record: makeRecord({
+      albumId: 'album-candidate',
+      rootName: 'CandidateFolder',
+    }),
+    updatedAt: '2026-12-23T03:00:00.000Z',
+  };
+
+  // 1. Sidecar wins over provisional map and stored albums.
+  const fromSidecar = resolveAlbumIdentification({
+    sidecarRecord: makeRecord({ albumId: 'album-sidecar' }),
+    provisionalAlbumId: 'album-provisional',
+    scannedPhotos,
+    storedAlbums: [storedAuto, storedCandidate],
+  });
+  assert.equal(fromSidecar.decision, 'resolved');
+  assert.equal(fromSidecar.source, 'sidecar');
+  assert.equal(fromSidecar.albumId, 'album-sidecar');
+
+  // 2. Provisional key mapping wins over stored album matching.
+  const fromProvisional = resolveAlbumIdentification({
+    sidecarRecord: null,
+    provisionalAlbumId: 'album-provisional',
+    scannedPhotos,
+    storedAlbums: [storedAuto, storedCandidate],
+  });
+  assert.equal(fromProvisional.decision, 'resolved');
+  assert.equal(fromProvisional.source, 'provisional-map');
+  assert.equal(fromProvisional.albumId, 'album-provisional');
+
+  // 3. Auto match (>= 80%) wins over candidate match.
+  const fromAuto = resolveAlbumIdentification({
+    sidecarRecord: null,
+    provisionalAlbumId: null,
+    scannedPhotos,
+    storedAlbums: [storedCandidate, storedAuto],
+  });
+  assert.equal(fromAuto.decision, 'resolved');
+  assert.equal(fromAuto.source, 'match-auto');
+  assert.equal(fromAuto.albumId, 'album-auto');
+
+  // 4. Candidate match (< 80%, >= 1) requests confirmation.
+  const fromCandidate = resolveAlbumIdentification({
+    sidecarRecord: null,
+    provisionalAlbumId: null,
+    scannedPhotos,
+    storedAlbums: [storedCandidate],
+  });
+  assert.equal(fromCandidate.decision, 'confirm-candidate');
+  assert.equal(fromCandidate.source, 'match-candidate');
+  assert.equal(fromCandidate.album.albumId, 'album-candidate');
+  assert.equal(fromCandidate.match.matchedCount, 4);
+
+  // 5. No matches yields new album.
+  const fromNew = resolveAlbumIdentification({
+    sidecarRecord: null,
+    provisionalAlbumId: null,
+    scannedPhotos: [{ relPath: 'other/A.JPG', size: 999 }],
+    storedAlbums: [storedAuto, storedCandidate],
+  });
+  assert.equal(fromNew.decision, 'new');
+  assert.equal(fromNew.source, 'new');
+  assert.equal(fromNew.albumId, null);
+
+  // Best candidate tie-breaking prefers higher ratio then matchedCount then recency.
+  const olderCandidate = {
+    albumId: 'album-older',
+    photoList: scannedPhotos.slice(0, 3),
+    updatedAt: '2026-12-22T01:00:00.000Z',
+  };
+  const newerCandidate = {
+    albumId: 'album-newer',
+    photoList: scannedPhotos.slice(0, 3),
+    updatedAt: '2026-12-23T01:00:00.000Z',
+  };
+  const bestTie = selectBestAlbumMatch(scannedPhotos, [
+    olderCandidate,
+    newerCandidate,
+  ]);
+  assert.equal(bestTie.album.albumId, 'album-newer');
+});
+
+test('session: selectBestAlbumMatch ranks auto over candidate, then ratio, matched count, and recency', () => {
+  const scannedPhotos = Array.from({ length: 10 }, (_, index) => ({
+    relPath: `day1/IMG_${index}.JPG`,
+    size: 1000 + index,
+  }));
+  const makeExtras = (count, prefix) =>
+    Array.from({ length: count }, (_, index) => ({
+      relPath: `${prefix}/EXTRA_${index}.JPG`,
+      size: 9000 + index,
+    }));
+
+  // 1. Auto beats candidate even when candidate has more matched photos and a newer timestamp.
+  const autoMatch = {
+    albumId: 'album-auto',
+    photoList: scannedPhotos.slice(0, 8),
+    updatedAt: '2026-12-20T00:00:00.000Z',
+  };
+  const candidateMoreMatches = {
+    albumId: 'album-candidate-9-of-12',
+    photoList: [...scannedPhotos.slice(0, 9), ...makeExtras(3, 'c1')],
+    updatedAt: '2026-12-23T00:00:00.000Z',
+  };
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [candidateMoreMatches, autoMatch]).album
+      .albumId,
+    'album-auto',
+  );
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [autoMatch, candidateMoreMatches]).album
+      .albumId,
+    'album-auto',
+  );
+
+  // 2. Within the same tier, higher ratio beats higher matched count and newer timestamp.
+  const higherRatio = {
+    albumId: 'album-ratio-60',
+    photoList: scannedPhotos.slice(0, 6),
+    updatedAt: '2026-12-20T00:00:00.000Z',
+  };
+  const lowerRatioMoreMatches = {
+    albumId: 'album-ratio-50-count-7',
+    photoList: [...scannedPhotos.slice(0, 7), ...makeExtras(7, 'c2')],
+    updatedAt: '2026-12-23T00:00:00.000Z',
+  };
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [lowerRatioMoreMatches, higherRatio])
+      .album.albumId,
+    'album-ratio-60',
+  );
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [higherRatio, lowerRatioMoreMatches])
+      .album.albumId,
+    'album-ratio-60',
+  );
+
+  // 3. On equal tier and ratio (5/10 === 6/12 === 0.5), higher matched count beats newer timestamp.
+  const fewerMatchesNewer = {
+    albumId: 'album-ratio-50-count-5',
+    photoList: scannedPhotos.slice(0, 5),
+    updatedAt: '2026-12-23T00:00:00.000Z',
+  };
+  const moreMatchesOlder = {
+    albumId: 'album-ratio-50-count-6',
+    photoList: [...scannedPhotos.slice(0, 6), ...makeExtras(6, 'c3')],
+    updatedAt: '2026-12-20T00:00:00.000Z',
+  };
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [fewerMatchesNewer, moreMatchesOlder])
+      .album.albumId,
+    'album-ratio-50-count-6',
+  );
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [moreMatchesOlder, fewerMatchesNewer])
+      .album.albumId,
+    'album-ratio-50-count-6',
+  );
+
+  // 4. On equal tier, ratio, and matched count, more recent timestamp wins.
+  const older = {
+    albumId: 'album-older',
+    photoList: scannedPhotos.slice(0, 4),
+    updatedAt: '2026-12-21T00:00:00.000Z',
+  };
+  const newer = {
+    albumId: 'album-newer',
+    photoList: scannedPhotos.slice(0, 4),
+    updatedAt: '2026-12-22T00:00:00.000Z',
+  };
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [older, newer]).album.albumId,
+    'album-newer',
+  );
+  assert.equal(
+    selectBestAlbumMatch(scannedPhotos, [newer, older]).album.albumId,
+    'album-newer',
+  );
+});
+
+test('session: resolves baseline timestamps, initial position, counts, and export payload', () => {
+  assert.equal(getLatestTimestamp(null, undefined), null);
+  assert.equal(
+    getLatestTimestamp('2026-12-23T01:00:00.000Z', '2026-12-23T02:00:00.000Z'),
+    '2026-12-23T02:00:00.000Z',
+  );
+  assert.equal(
+    getLatestTimestamp('2026-12-23T03:00:00.000Z', '2026-12-23T02:00:00.000Z'),
+    '2026-12-23T03:00:00.000Z',
+  );
+
+  const photos = [
+    { relPath: 'day1/IMG_1.JPG' },
+    { relPath: 'day1/사진_2.JPG'.normalize('NFC') },
+    { relPath: 'day1/IMG_3.JPG' },
+  ];
+
+  assert.deepEqual(
+    resolveInitialPhotoIndex(photos, {
+      browserLastPath: 'day1/사진_2.JPG'.normalize('NFD'),
+      recordLastPath: 'day1/IMG_3.JPG',
+    }),
+    {
+      index: 1,
+      resumedFromLastPath: true,
+      matchedPath: 'day1/사진_2.JPG'.normalize('NFC'),
+    },
+  );
+
+  assert.deepEqual(
+    resolveInitialPhotoIndex(photos, {
+      browserLastPath: 'day1/MISSING.JPG',
+      recordLastPath: 'day1/IMG_3.JPG',
+    }),
+    {
+      index: 2,
+      resumedFromLastPath: true,
+      matchedPath: 'day1/IMG_3.JPG',
+    },
+  );
+
+  assert.deepEqual(
+    resolveInitialPhotoIndex(photos, {
+      browserLastPath: 'day1/MISSING.JPG',
+      recordLastPath: 'day1/ALSO_MISSING.JPG',
+    }),
+    {
+      index: 0,
+      resumedFromLastPath: false,
+      matchedPath: 'day1/IMG_1.JPG',
+    },
+  );
+
+  const rec = makeRecord({
+    photos: {
+      'day1/IMG_1.JPG': makePhotoEntry({ rating: 5 }),
+      'day1/IMG_3.JPG': makePhotoEntry({ rating: null, note: 'cleared' }),
+    },
+    orphans: {
+      'day0/OLD.JPG': makePhotoEntry({ rating: 2 }),
+    },
+  });
+  assert.equal(countRatedEntries(rec), 1);
+  assert.equal(countStoredEntries(rec), 3);
+  assert.equal(findFirstUnratedIndex(photos, rec), 1);
+
+  const exported = prepareExportRecord(rec, {
+    currentPath: 'day1/IMG_3.JPG',
+    nowIso: '2026-12-23T05:00:00.000Z',
+  });
+  assert.equal(exported.savedAt, '2026-12-23T05:00:00.000Z');
+  assert.deepEqual(exported.session, { lastPath: 'day1/IMG_3.JPG' });
+  assert.equal(rec.savedAt, '2026-12-23T03:00:00.000Z');
+
+  const future = { ...rec, version: SCHEMA_VERSION + 1 };
+  assert.equal(
+    prepareExportRecord(future, {
+      currentPath: 'day1/IMG_3.JPG',
+      nowIso: '2026-12-23T05:00:00.000Z',
+    }),
+    future,
   );
 });
 

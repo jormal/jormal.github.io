@@ -1,5 +1,5 @@
 import { isSupportedPhotoPath, normalizeRelativePath } from './keys.js';
-import { MAX_RATING, MIN_RATING, SIDECAR_FILENAME } from './schema.js';
+import { SIDECAR_FILENAME, isValidRating } from './schema.js';
 
 export const FILE_TREE_ROW_KINDS = Object.freeze({
   FOLDER: 'folder',
@@ -29,10 +29,7 @@ const naturalCollator = new Intl.Collator('en', {
 });
 
 export function normalizeRating(value) {
-  if (value === null || value === undefined || value === 0) return null;
-  if (Number.isInteger(value) && value >= MIN_RATING && value <= MAX_RATING)
-    return value;
-  return null;
+  return isValidRating(value) ? value : null;
 }
 
 function getRatingForPath(ratingsByPath, normalizedPath) {

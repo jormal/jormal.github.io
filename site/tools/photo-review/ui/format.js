@@ -16,8 +16,33 @@ const RAW_EXTENSIONS = new Set([
 ]);
 const METADATA_EXTENSIONS = new Set(['xmp', 'aae']);
 
+const dateTimeFormatter = new Intl.DateTimeFormat(LOCALE, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export function formatNumber(value, options) {
   return value.toLocaleString(LOCALE, options);
+}
+
+export function formatDateTime(value, fallback = '—') {
+  if (value === null || value === undefined || value === '') return fallback;
+  const date =
+    typeof value === 'number'
+      ? Number.isFinite(value) && value > 0
+        ? new Date(value)
+        : null
+      : typeof value === 'string'
+        ? new Date(value)
+        : value instanceof Date
+          ? value
+          : null;
+  if (!date || Number.isNaN(date.getTime())) return fallback;
+  return dateTimeFormatter.format(date);
 }
 
 export function formatByteSize(bytes) {

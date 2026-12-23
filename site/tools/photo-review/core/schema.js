@@ -19,11 +19,8 @@ function isValidIsoTimestamp(value) {
   );
 }
 
-function isValidRating(value) {
-  return (
-    value === null ||
-    (Number.isInteger(value) && value >= MIN_RATING && value <= MAX_RATING)
-  );
+export function isValidRating(value) {
+  return Number.isInteger(value) && value >= MIN_RATING && value <= MAX_RATING;
 }
 
 export function clonePhotoEntry(entry) {
@@ -88,7 +85,7 @@ function validatePhotoEntry(entry, label, errors) {
     errors.push(`${label} must be an object.`);
     return;
   }
-  if (!isValidRating(entry.rating)) {
+  if (entry.rating !== null && !isValidRating(entry.rating)) {
     errors.push(
       `${label}.rating must be null or an integer between ${MIN_RATING} and ${MAX_RATING}.`,
     );

@@ -1,0 +1,166 @@
+import { ACTIONS, VIEWS, resolveKeyAction } from '../core/keymap.js';
+
+function isTextInputElement(target) {
+  if (!(target instanceof Element)) return false;
+  const tagName = target.tagName;
+  return (
+    tagName === 'INPUT' ||
+    tagName === 'TEXTAREA' ||
+    target.isContentEditable === true
+  );
+}
+
+function isInteractiveControl(target) {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest('button, a, [role="separator"], [role="radio"]'),
+  );
+}
+
+const RATING_BY_ACTION = Object.freeze({
+  [ACTIONS.RATE_1]: 1,
+  [ACTIONS.RATE_2]: 2,
+  [ACTIONS.RATE_3]: 3,
+  [ACTIONS.RATE_4]: 4,
+  [ACTIONS.RATE_5]: 5,
+  [ACTIONS.RATE_CLEAR]: null,
+});
+
+export function bindShortcuts({
+  isWorkspaceActive,
+  getView,
+  isModalOpen,
+  isPopoverOpen,
+  onClosePopover,
+  hasPhotos,
+  canEditActivePhoto,
+  canOpenSelectedPhoto,
+  onPrevPhoto,
+  onNextPhoto,
+  onFirstPhoto,
+  onLastPhoto,
+  onPrevFolder,
+  onNextFolder,
+  onToggleFilesView,
+  onOpenSingleView,
+  onRate,
+  onFocusNote,
+  onExitNote,
+  onSaveNoteAndNext,
+}) {
+  const handleKeydown = (event) => {
+    if (!isWorkspaceActive()) return;
+    if (event.isComposing) return;
+
+    const modalOpen = Boolean(isModalOpen?.());
+    const target = event.target;
+    const isTextInput = isTextInputElement(target);
+
+    if (
+      !modalOpen &&
+      !isTextInput &&
+      isPopoverOpen?.() &&
+      (event.code === 'Escape' || event.key === 'Escape')
+    ) {
+      event.preventDefault();
+      onClosePopover?.();
+      return;
+    }
+
+    // Keep native Space/Enter activation on focused buttons, links, radios, and separators (D46).
+    if (
+      !modalOpen &&
+      !isTextInput &&
+      isInteractiveControl(target) &&
+      (event.code === 'Space' ||
+        event.code === 'Enter' ||
+        event.key === 'Enter')
+    ) {
+      return;
+    }
+
+    const view = getView();
+    const action = resolveKeyAction(event, {
+      view,
+      isTextInput,
+      isModalOpen: modalOpen,
+      singleKeyDisabled: false,
+    });
+
+    if (!action) return;
+
+    if (Object.prototype.hasOwnProperty.call(RATING_BY_ACTION, action)) {
+      if (!canEditActivePhoto()) return;
+      event.preventDefault();
+      onRate?.(RATING_BY_ACTION[action]);
+      return;
+    }
+
+    switch (action) {
+      case ACTIONS.PREV_PHOTO:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onPrevPhoto?.();
+        break;
+      case ACTIONS.NEXT_PHOTO:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onNextPhoto?.();
+        break;
+      case ACTIONS.FIRST_PHOTO:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onFirstPhoto?.();
+        break;
+      case ACTIONS.LAST_PHOTO:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onLastPhoto?.();
+        break;
+      case ACTIONS.PREV_FOLDER:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onPrevFolder?.();
+        break;
+      case ACTIONS.NEXT_FOLDER:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onNextFolder?.();
+        break;
+      case ACTIONS.TOGGLE_FILES_VIEW:
+        event.preventDefault();
+        onToggleFilesView?.();
+        break;
+      case ACTIONS.OPEN_SINGLE_VIEW:
+        if (view === VIEWS.FILES && canOpenSelectedPhoto()) {
+          event.preventDefault();
+          onOpenSingleView?.();
+        }
+        break;
+      case ACTIONS.FOCUS_NOTE:
+        if (!canEditActivePhoto()) return;
+        event.preventDefault();
+        onFocusNote?.();
+        break;
+      case ACTIONS.EXIT_NOTE:
+        event.preventDefault();
+        onExitNote?.();
+        break;
+      case ACTIONS.SAVE_NOTE_NEXT:
+        event.preventDefault();
+        onSaveNoteAndNext?.();
+        break;
+      case ACTIONS.CLOSE_MODAL:
+        // Native <dialog> handles Escape via its cancel event.
+        break;
+      default:
+        // Actions belonging to later stages are ignored without preventing defaults.
+        break;
+    }
+  };
+
+  document.addEventListener('keydown', handleKeydown);
+  return () => {
+    document.removeEventListener('keydown', handleKeydown);
+  };
+}
