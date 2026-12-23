@@ -31,15 +31,18 @@ import {
   normalizeRelativePath,
 } from '../site/tools/photo-review/core/keys.js';
 import {
+  FILE_TREE_ROW_KINDS,
   FILTER_MODES,
   SORT_FIELDS,
   SORT_ORDERS,
+  buildFileTree,
   compareNatural,
   comparePhotoPath,
   countByRating,
   createOutOfFilterState,
   filterAndSortPhotos,
   filterPhotoEntries,
+  flattenFileTree,
   matchesRatingFilter,
   normalizeRating,
   sortPhotos,
@@ -47,6 +50,7 @@ import {
   updateOutOfFilterOnRating,
 } from '../site/tools/photo-review/core/filter.js';
 import {
+  FILE_TREE_ROW_HEIGHT,
   FILMSTRIP_TILE_SIZE,
   GRID_TILE_SIZE_MEDIUM,
   GRID_TILE_SIZE_SMALL,
@@ -60,6 +64,7 @@ import {
   getGridVisibleRange,
   getHorizontalVisibleRange,
   getNormalizedCenter,
+  getVerticalVisibleRange,
   preserveViewportOnPhotoChange,
 } from '../site/tools/photo-review/core/viewport.js';
 import {
@@ -1052,6 +1057,123 @@ test('filter: retains auto-advanced out-of-filter photo for back navigation and 
   );
 });
 
+test('filter(tree): builds nested folder counts, matches root total, handles photo-less folders, NFD names, natural sort, collapsing, and sidecar count', () => {
+  const nfdFolder = '여행'.normalize('NFD');
+  const nfcFolder = '여행'.normalize('NFC');
+  assert.notEqual(nfdFolder, nfcFolder);
+
+  const entries = [
+    { relPath: 'photo-review.json', size: 512, lastModified: 1000 },
+    { relPath: 'day10/IMG_1.JPG', size: 1000, lastModified: 1100 },
+    { relPath: 'day2/IMG_10.JPG', size: 2000, lastModified: 1200 },
+    { relPath: 'day2/IMG_2.HEIC', size: 3000, lastModified: 1300 },
+    { relPath: 'day2/sub/IMG_1.png', size: 4000, lastModified: 1400 },
+    { relPath: 'day2/sub/CLIP.MOV', size: 5000, lastModified: 1500 },
+    { relPath: 'day2/sub/photo-review.json', size: 120, lastModified: 1550 },
+    { relPath: 'docs/notes.txt', size: 300, lastModified: 1600 },
+    { relPath: 'docs/meta.xmp', size: 400, lastModified: 1700 },
+    { relPath: `${nfdFolder}/IMG_10.JPG`, size: 6000, lastModified: 1800 },
+    { relPath: `${nfcFolder}/IMG_2.JPG`, size: 7000, lastModified: 1900 },
+    { relPath: 'root_2.jpg', size: 800, lastModified: 2000 },
+    { relPath: 'root_10.jpg', size: 900, lastModified: 2100 },
+  ];
+
+  const tree = buildFileTree(entries);
+
+  // Root totals match the full file count; photo-review.json is counted as other.
+  assert.equal(tree.photoCount, 8);
+  assert.equal(tree.otherCount, 5);
+  assert.equal(tree.photoCount + tree.otherCount, entries.length);
+
+  // Top-level folders are sorted naturally and NFD/NFC folders merge into one NFC node.
+  assert.deepEqual(
+    tree.folders.map((folder) => folder.name),
+    ['day2', 'day10', 'docs', nfcFolder],
+  );
+
+  // Nested folder counts roll up from descendants.
+  const day2 = tree.folders[0];
+  assert.equal(day2.photoCount, 3);
+  assert.equal(day2.otherCount, 2);
+  assert.equal(day2.folders[0].path, 'day2/sub');
+  assert.equal(day2.folders[0].photoCount, 1);
+  assert.equal(day2.folders[0].otherCount, 2);
+
+  // Folder with zero photos keeps photoCount = 0 and otherCount = 2.
+  const docs = tree.folders[2];
+  assert.equal(docs.photoCount, 0);
+  assert.equal(docs.otherCount, 2);
+
+  // NFD/NFC merged folder preserves both photos in natural order.
+  const trip = tree.folders[3];
+  assert.equal(trip.path, nfcFolder);
+  assert.equal(trip.photoCount, 2);
+  assert.equal(trip.otherCount, 0);
+  assert.deepEqual(
+    trip.files.map((file) => file.name),
+    ['IMG_2.JPG', 'IMG_10.JPG'],
+  );
+
+  // Flattened rows place folders before files, both naturally sorted.
+  const expandedRows = flattenFileTree(tree);
+  assert.deepEqual(
+    expandedRows.map((row) => `${row.depth}:${row.kind}:${row.path}`),
+    [
+      '0:folder:day2',
+      '1:folder:day2/sub',
+      '2:other:day2/sub/CLIP.MOV',
+      '2:photo:day2/sub/IMG_1.png',
+      '2:other:day2/sub/photo-review.json',
+      '1:photo:day2/IMG_2.HEIC',
+      '1:photo:day2/IMG_10.JPG',
+      '0:folder:day10',
+      '1:photo:day10/IMG_1.JPG',
+      '0:folder:docs',
+      '1:other:docs/meta.xmp',
+      '1:other:docs/notes.txt',
+      `0:folder:${nfcFolder}`,
+      `1:photo:${nfcFolder}/IMG_2.JPG`,
+      `1:photo:${nfcFolder}/IMG_10.JPG`,
+      '0:other:photo-review.json',
+      '0:photo:root_2.jpg',
+      '0:photo:root_10.jpg',
+    ],
+  );
+
+  // Only root-level photo-review.json is marked as the sidecar review record.
+  const rootSidecar = expandedRows.find(
+    (row) => row.path === 'photo-review.json',
+  );
+  const nestedJson = expandedRows.find(
+    (row) => row.path === 'day2/sub/photo-review.json',
+  );
+  assert.equal(rootSidecar.kind, FILE_TREE_ROW_KINDS.OTHER);
+  assert.equal(rootSidecar.isSidecar, true);
+  assert.equal(nestedJson.kind, FILE_TREE_ROW_KINDS.OTHER);
+  assert.equal(nestedJson.isSidecar, false);
+
+  // Collapsing a folder omits all direct and nested descendants (also accepts NFD paths).
+  const collapsedRows = flattenFileTree(tree, new Set(['day2', nfdFolder]));
+  assert.deepEqual(
+    collapsedRows.map((row) => `${row.kind}:${row.path}`),
+    [
+      'folder:day2',
+      'folder:day10',
+      'photo:day10/IMG_1.JPG',
+      'folder:docs',
+      'other:docs/meta.xmp',
+      'other:docs/notes.txt',
+      `folder:${nfcFolder}`,
+      'other:photo-review.json',
+      'photo:root_2.jpg',
+      'photo:root_10.jpg',
+    ],
+  );
+  assert.equal(collapsedRows[0].collapsed, true);
+  assert.equal(collapsedRows[1].collapsed, false);
+  assert.equal(collapsedRows[6].collapsed, true);
+});
+
 // ============================================================================
 // core/viewport
 // ============================================================================
@@ -1074,6 +1196,26 @@ test('viewport: computes visible range and +/-1 screen overscan for horizontal s
   assert.equal(strip.renderStart, 0);
   assert.equal(strip.renderEnd, 30);
   assert.equal(strip.itemsPerScreen, 10);
+  assert.equal(strip.totalSize, 7200);
+
+  const gappedStrip = getHorizontalVisibleRange({
+    totalCount: 10,
+    scrollLeft: 0,
+    viewportWidth: 720,
+    itemSize: FILMSTRIP_TILE_SIZE,
+    gap: 8,
+  });
+  assert.equal(gappedStrip.totalSize, 792);
+
+  const emptyStrip = getHorizontalVisibleRange({
+    totalCount: 0,
+    scrollLeft: 0,
+    viewportWidth: 720,
+    itemSize: FILMSTRIP_TILE_SIZE,
+    gap: 8,
+  });
+  assert.equal(emptyStrip.renderEnd, 0);
+  assert.equal(emptyStrip.totalSize, 0);
 
   const grid = getGridVisibleRange({
     totalCount: 200,
@@ -1093,6 +1235,45 @@ test('viewport: computes visible range and +/-1 screen overscan for horizontal s
   assert.equal(grid.renderStart, 0);
   assert.equal(grid.renderEnd, 24);
   assert.equal(grid.itemsPerScreen, 8);
+
+  assert.equal(FILE_TREE_ROW_HEIGHT, 32);
+  const vertical = getVerticalVisibleRange({
+    totalCount: 100,
+    scrollTop: 320,
+    viewportHeight: 320,
+    itemSize: FILE_TREE_ROW_HEIGHT,
+    gap: 0,
+  });
+  assert.equal(vertical.visibleStart, 10);
+  assert.equal(vertical.visibleEnd, 20);
+  assert.equal(vertical.renderStart, 0);
+  assert.equal(vertical.renderEnd, 30);
+  assert.equal(vertical.visibleCount, 10);
+  assert.equal(vertical.itemsPerScreen, 10);
+  assert.equal(vertical.totalHeight, 3200);
+
+  const partialVertical = getVerticalVisibleRange({
+    totalCount: 100,
+    scrollTop: 340,
+    viewportHeight: 310,
+    itemSize: FILE_TREE_ROW_HEIGHT,
+    gap: 0,
+  });
+  assert.equal(partialVertical.visibleStart, 10);
+  assert.equal(partialVertical.visibleEnd, 21);
+  assert.equal(partialVertical.visibleCount, 11);
+  assert.equal(partialVertical.renderStart, 0);
+  assert.equal(partialVertical.renderEnd, 31);
+  assert.equal(partialVertical.itemsPerScreen, 10);
+
+  const emptyVertical = getVerticalVisibleRange({
+    totalCount: 0,
+    scrollTop: 0,
+    viewportHeight: 320,
+    itemSize: FILE_TREE_ROW_HEIGHT,
+  });
+  assert.equal(emptyVertical.renderEnd, 0);
+  assert.equal(emptyVertical.totalHeight, 0);
 });
 
 test('viewport: calculates Object URL limit as max(600, itemsPerScreen * 5)', () => {

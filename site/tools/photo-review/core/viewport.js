@@ -1,4 +1,5 @@
 export const FILMSTRIP_TILE_SIZE = 72;
+export const FILE_TREE_ROW_HEIGHT = 32;
 export const GRID_TILE_SIZE_SMALL = 112;
 export const GRID_TILE_SIZE_MEDIUM = 160;
 export const VIRTUAL_OVERSCAN_SCREENS = 1;
@@ -14,15 +15,15 @@ function normalizeZero(value) {
   return value === 0 ? 0 : value;
 }
 
-export function getHorizontalVisibleRange({
+function getLinearVisibleRange({
   totalCount,
-  scrollLeft,
-  viewportWidth,
-  itemSize = FILMSTRIP_TILE_SIZE,
+  scrollOffset,
+  viewportSize,
+  itemSize,
   gap = 0,
   overscanScreens = VIRTUAL_OVERSCAN_SCREENS,
 }) {
-  if (totalCount <= 0 || viewportWidth <= 0 || itemSize <= 0) {
+  if (totalCount <= 0 || viewportSize <= 0 || itemSize <= 0) {
     return {
       visibleStart: 0,
       visibleEnd: 0,
@@ -30,13 +31,13 @@ export function getHorizontalVisibleRange({
       renderEnd: 0,
       visibleCount: 0,
       itemsPerScreen: 0,
-      totalSize: 0,
+      totalExtent: 0,
     };
   }
 
   const stride = itemSize + gap;
-  const totalSize = totalCount * itemSize + Math.max(0, totalCount - 1) * gap;
-  const scroll = Math.max(0, scrollLeft);
+  const totalExtent = totalCount * itemSize + Math.max(0, totalCount - 1) * gap;
+  const scroll = Math.max(0, scrollOffset);
 
   const visibleStart = clamp(
     Math.floor((scroll - itemSize) / stride) + 1,
@@ -44,12 +45,12 @@ export function getHorizontalVisibleRange({
     totalCount,
   );
   const visibleEnd = clamp(
-    Math.ceil((scroll + viewportWidth) / stride),
+    Math.ceil((scroll + viewportSize) / stride),
     visibleStart,
     totalCount,
   );
 
-  const itemsPerScreen = Math.max(1, Math.ceil(viewportWidth / stride));
+  const itemsPerScreen = Math.max(1, Math.ceil(viewportSize / stride));
   const overscanCount = itemsPerScreen * overscanScreens;
   const renderStart = Math.max(0, visibleStart - overscanCount);
   const renderEnd = Math.min(totalCount, visibleEnd + overscanCount);
@@ -61,7 +62,53 @@ export function getHorizontalVisibleRange({
     renderEnd,
     visibleCount: visibleEnd - visibleStart,
     itemsPerScreen,
-    totalSize,
+    totalExtent,
+  };
+}
+
+export function getHorizontalVisibleRange({
+  totalCount,
+  scrollLeft,
+  viewportWidth,
+  itemSize = FILMSTRIP_TILE_SIZE,
+  gap = 0,
+  overscanScreens = VIRTUAL_OVERSCAN_SCREENS,
+}) {
+  const { totalExtent, ...range } = getLinearVisibleRange({
+    totalCount,
+    scrollOffset: scrollLeft,
+    viewportSize: viewportWidth,
+    itemSize,
+    gap,
+    overscanScreens,
+  });
+
+  return {
+    ...range,
+    totalSize: totalExtent,
+  };
+}
+
+export function getVerticalVisibleRange({
+  totalCount,
+  scrollTop,
+  viewportHeight,
+  itemSize = FILE_TREE_ROW_HEIGHT,
+  gap = 0,
+  overscanScreens = VIRTUAL_OVERSCAN_SCREENS,
+}) {
+  const { totalExtent, ...range } = getLinearVisibleRange({
+    totalCount,
+    scrollOffset: scrollTop,
+    viewportSize: viewportHeight,
+    itemSize,
+    gap,
+    overscanScreens,
+  });
+
+  return {
+    ...range,
+    totalHeight: totalExtent,
   };
 }
 

@@ -1,5 +1,11 @@
 import { isSupportedPhotoPath, normalizeRelativePath } from './keys.js';
-import { MAX_RATING, MIN_RATING } from './schema.js';
+import { MAX_RATING, MIN_RATING, SIDECAR_FILENAME } from './schema.js';
+
+export const FILE_TREE_ROW_KINDS = Object.freeze({
+  FOLDER: 'folder',
+  PHOTO: 'photo',
+  OTHER: 'other',
+});
 
 export const FILTER_MODES = Object.freeze({
   EXACT: 'exact',
@@ -309,4 +315,141 @@ export function filterAndSortPhotos(
   }
 
   return { items, counts };
+}
+
+function createFolderNode(name, path, depth) {
+  return {
+    kind: FILE_TREE_ROW_KINDS.FOLDER,
+    name,
+    path,
+    depth,
+    photoCount: 0,
+    otherCount: 0,
+    folders: [],
+    files: [],
+  };
+}
+
+function sortFolderNode(folder) {
+  folder.folders.sort((a, b) => compareNatural(a.name, b.name));
+  folder.files.sort((a, b) => compareNatural(a.name, b.name));
+  for (const childFolder of folder.folders) {
+    sortFolderNode(childFolder);
+  }
+}
+
+export function buildFileTree(entries) {
+  if (!Array.isArray(entries)) {
+    throw new TypeError('entries must be an array.');
+  }
+
+  const root = createFolderNode('', '', -1);
+  const folderByPath = new Map([['', root]]);
+
+  for (const entry of entries) {
+    const rawPath = entry?.relPath ?? entry?.name ?? '';
+    if (typeof rawPath !== 'string' || rawPath.length === 0) continue;
+
+    const relPath = normalizeRelativePath(rawPath);
+    if (!relPath) continue;
+
+    const segments = relPath.split('/');
+    const fileName = segments[segments.length - 1];
+    const dirSegments = segments.slice(0, -1);
+
+    const ancestors = [root];
+    let currentFolder = root;
+    let currentPath = '';
+
+    for (let index = 0; index < dirSegments.length; index += 1) {
+      const segment = dirSegments[index];
+      currentPath = currentPath ? `${currentPath}/${segment}` : segment;
+      let nextFolder = folderByPath.get(currentPath);
+      if (!nextFolder) {
+        nextFolder = createFolderNode(segment, currentPath, index);
+        folderByPath.set(currentPath, nextFolder);
+        currentFolder.folders.push(nextFolder);
+      }
+      currentFolder = nextFolder;
+      ancestors.push(currentFolder);
+    }
+
+    const isPhoto = isSupportedPhotoPath(relPath);
+    const isSidecar = relPath === SIDECAR_FILENAME;
+
+    currentFolder.files.push({
+      kind: isPhoto ? FILE_TREE_ROW_KINDS.PHOTO : FILE_TREE_ROW_KINDS.OTHER,
+      name: fileName,
+      path: relPath,
+      relPath,
+      depth: dirSegments.length,
+      size: entry.size ?? 0,
+      lastModified: entry.lastModified ?? 0,
+      isSidecar,
+      entry,
+    });
+
+    for (const folder of ancestors) {
+      if (isPhoto) {
+        folder.photoCount += 1;
+      } else {
+        folder.otherCount += 1;
+      }
+    }
+  }
+
+  sortFolderNode(root);
+  return root;
+}
+
+export function flattenFileTree(tree, collapsedFolders = null) {
+  if (!tree || typeof tree !== 'object') {
+    throw new TypeError('tree must be a folder node created by buildFileTree.');
+  }
+
+  const collapsedSet = new Set();
+  if (collapsedFolders) {
+    for (const rawPath of collapsedFolders) {
+      if (typeof rawPath === 'string' && rawPath.length > 0) {
+        collapsedSet.add(normalizeRelativePath(rawPath));
+      }
+    }
+  }
+
+  const rows = [];
+
+  const visit = (folder) => {
+    for (const subFolder of folder.folders) {
+      const collapsed = collapsedSet.has(subFolder.path);
+      rows.push({
+        kind: FILE_TREE_ROW_KINDS.FOLDER,
+        path: subFolder.path,
+        name: subFolder.name,
+        depth: subFolder.depth,
+        photoCount: subFolder.photoCount,
+        otherCount: subFolder.otherCount,
+        collapsed,
+      });
+      if (!collapsed) {
+        visit(subFolder);
+      }
+    }
+
+    for (const file of folder.files) {
+      rows.push({
+        kind: file.kind,
+        path: file.path,
+        relPath: file.relPath,
+        name: file.name,
+        depth: file.depth,
+        size: file.size,
+        lastModified: file.lastModified,
+        isSidecar: file.isSidecar,
+        entry: file.entry,
+      });
+    }
+  };
+
+  visit(tree);
+  return rows;
 }
