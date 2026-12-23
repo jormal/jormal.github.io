@@ -41,8 +41,9 @@
 | 대상 | 스코프 |
 | --- | --- |
 | 사이트 HTML·CSS·JavaScript | `site` |
+| `site/tools/` 도구 | `tools` |
 | `papa/` 도구 | `papa` |
-| 검증 스크립트 | `tools` |
+| 검증 스크립트 | `scripts` |
 | 저장소 전반 설정 | `repo` |
 | 위키 | `wiki` |
 | 티켓·리뷰 | `tickets` |
