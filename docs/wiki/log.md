@@ -104,3 +104,9 @@
 
 - 비공개 요약 일정을 하루 한 행(일차·도시·숙소·일정·고정 시각)으로 다시 쓰고, `unlock.js`가 도시 색·항목 단위
   줄바꿈·시각 정렬·후보 표시를 덧붙이도록 했다. 디자인 검토 의견(줄바꿈, 박수 표기, 대비, 모바일 구분선)을 반영했다.
+
+## [2026-12-23] ingest | 배포 페이지의 site/ 계층 이동
+
+- `index.html`, `assets/`, `info/`를 `site/` 아래로 옮기고 `.github/workflows/deploy-pages.yml`의 업로드 경로를 `site`로 변경한 구조를 위키에 반영했다.
+- `plan-index-structure.md`, `encrypted-itinerary-payload.md`, `iberian-wine-guide.md`, `private-itinerary-planning.md`, `static-web-tools-project.md`와 `index.md`의 경로·배포 설명을 갱신했다.
+- 결정 페이지 `docs/wiki/kb/decisions/2026-12-23-site-layer.md`를 추가하고 색인에 등록했다.

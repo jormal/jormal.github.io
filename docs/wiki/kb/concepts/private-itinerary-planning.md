@@ -1,5 +1,5 @@
 ---
-updated: 2026-10-02
+updated: 2026-12-23
 tags: [private-itinerary, static-site, travel-planning, web-crypto]
 ---
 
@@ -46,7 +46,7 @@ tags: [private-itinerary, static-site, travel-planning, web-crypto]
 
 ## 구현 상태
 
-`info/`는 여정의 낮은 민감도 개요와 개별 계획으로 가는 길을 제공한다. 계획별 공개 페이지는 도시 순서와
+`site/info/`(공개 경로 `/info/`)는 여정의 낮은 민감도 개요와 개별 계획으로 가는 길을 제공한다. 계획별 공개 페이지는 도시 순서와
 숙박 수만 보이고, `data.enc.json` 암호문은 비밀 구문으로만 복호화한다.
 `scripts/encrypt-itinerary.mjs`는 `private/`
 아래의 비추적 원본을 암호문으로 변환하며, 비밀 구문은 대화·저장소·브라우저 저장소에 남기지 않는다.
@@ -63,6 +63,7 @@ tags: [private-itinerary, static-site, travel-planning, web-crypto]
 ## 관련 페이지
 
 - [정적 웹 도구 프로젝트](static-web-tools-project.md)
+- [배포 페이지의 site/ 계층 이동](../decisions/2026-12-23-site-layer.md)
 
 ## 출처
 

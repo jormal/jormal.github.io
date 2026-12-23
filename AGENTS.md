@@ -11,7 +11,7 @@ application server, database, or required package manager.
 
 | Purpose | Command |
 | --- | --- |
-| Serve locally | `python3 -m http.server 8000` |
+| Serve locally | `python3 -m http.server 8000 -d site` |
 | Verify static-site invariants | `node scripts/verify-static-site.mjs` |
 
 Use the verification script before reporting a site or repository-configuration change
@@ -22,8 +22,12 @@ has a visual or interactive effect.
 
 ```text
 .
-|-- index.html          # GitHub Pages entry point
-|-- papa/               # browser-delivered tools and their static assets
+|-- site/               # GitHub Pages deployable root
+|   |-- index.html      # GitHub Pages entry point
+|   |-- assets/         # shared styles and static site assets
+|   |-- info/           # public outlines and encrypted itinerary pages
+|   |-- tools/          # browser-delivered tools and their static assets
+|   `-- papa/           # browser-delivered tools and their static assets
 |-- scripts/            # dependency-free repository verification utilities
 `-- docs/               # Korean documentation
     |-- wiki/           # persistent LLM knowledge base
@@ -67,26 +71,26 @@ requirement unless the user explicitly asks for it.
 - Interpret a request to remove a restaurant or tour as removing it from the active
   schedule only, unless the user explicitly requests deletion from the candidate record.
 - The plaintext of a protected (encrypted) itinerary lives only under `private/` and must
-  never be copied into any tracked path (`docs/`, `info/`, `temp/`, `scripts/` …).
+  never be copied into any tracked path (`docs/`, `site/`, `temp/`, `scripts/` …).
 - After editing a private itinerary source, re-encrypt it with:
 
   ```sh
   ITINERARY_PASSPHRASE=… node scripts/encrypt-itinerary.mjs \
     --input private/<plan>.html \
-    --output info/plan/<plan>/data.enc.json --replace
+    --output site/info/plan/<plan>/data.enc.json --replace
   ```
 
   Use `git status --short --ignored` to confirm that only the encrypted payload changed.
   `node scripts/verify-static-site.mjs` fails if the plaintext is newer than the payload.
 - `private/<plan>.principles.md` holds the user's planning principles. It is encrypted to
-  `info/plan/<plan>/principles.enc.json`, is never rendered by the page, and must be read
-  before editing an itinerary. When the user states a new principle, add it with the date
-  and re-encrypt it with:
+  `site/info/plan/<plan>/principles.enc.json`, is never rendered by the page, and must be
+  read before editing an itinerary. When the user states a new principle, add it with the
+  date and re-encrypt it with:
 
   ```sh
   ITINERARY_PASSPHRASE=… node scripts/encrypt-itinerary.mjs \
     --input private/<plan>.principles.md \
-    --output info/plan/<plan>/principles.enc.json --replace
+    --output site/info/plan/<plan>/principles.enc.json --replace
   ```
 
 - Verify itinerary facts directly at their source. Record the check date and source URL

@@ -8,7 +8,7 @@ CSS, JavaScript와 정적 자산만으로 배포합니다.
 정적 파일은 다음 명령으로 로컬에서 제공할 수 있습니다.
 
 ```bash
-python3 -m http.server 8000
+python3 -m http.server 8000 -d site
 ```
 
 브라우저에서 `http://localhost:8000`을 엽니다. 저장소 규칙과 HTML 기본 요건은 의존성 없이
@@ -20,8 +20,11 @@ node scripts/verify-static-site.mjs
 
 ## 저장소 구성
 
-- `index.html`: GitHub Pages의 기본 진입점
-- `papa/`: 브라우저에서 제공하는 도구와 정적 자산
+- `site/`: GitHub Pages 배포 루트
+  - `site/index.html`: GitHub Pages의 기본 진입점
+  - `site/assets/`: 공통 스타일시트와 정적 자산
+  - `site/info/`: 공개 안내와 암호화된 일정 페이지
+  - `site/tools/`, `site/papa/`: 브라우저에서 제공하는 도구와 정적 자산
 - `scripts/`: 정적 사이트 검증 유틸리티
 - `docs/wiki/`: LLM이 유지하는 프로젝트 지식 베이스
 - `docs/tickets/`: 이슈별 계획 스냅샷

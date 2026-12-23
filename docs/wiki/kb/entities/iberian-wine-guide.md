@@ -1,5 +1,5 @@
 ---
-updated: 2026-10-23
+updated: 2026-12-23
 tags: [iberian-passage, wine, public-content, images]
 ---
 
@@ -7,7 +7,7 @@ tags: [iberian-passage, wine, public-content, images]
 
 ## 위치와 공개 범위
 
-`info/plan/iberian-passage-2026/index.html`의 `#wine` 섹션에 둔다. 사용자가 암호 없이 볼 수 있기를
+`site/info/plan/iberian-passage-2026/index.html`의 `#wine` 섹션에 둔다. 사용자가 암호 없이 볼 수 있기를
 명시적으로 요청했으므로 공개 영역에 두며, 날짜·숙소·예약 같은 일정 정보는 넣지 않는다. 도시 순서는
 공개 일정과 같은 Madrid → Porto → Lisbon → Sevilla → Granada → Barcelona를 따른다.
 
@@ -45,6 +45,7 @@ tags: [iberian-passage, wine, public-content, images]
 
 - [여러 계획을 분리하는 정보 구조](plan-index-structure.md)
 - [비공개 여행 일정의 단계적 구체화](../concepts/private-itinerary-planning.md)
+- [배포 페이지의 site/ 계층 이동](../decisions/2026-12-23-site-layer.md)
 
 ## 출처
 

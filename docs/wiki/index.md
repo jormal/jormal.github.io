@@ -7,8 +7,10 @@
 
 ## 엔티티
 
-- [여러 계획을 분리하는 정보 구조](kb/entities/plan-index-structure.md) - `info/plan/` 인덱스와 계획별 하위 경로를 분리해 공개 초안과 비공개 상세 정보가 섞이지 않게 하는 규칙이다.
+- [여러 계획을 분리하는 정보 구조](kb/entities/plan-index-structure.md) - `site/info/plan/` 인덱스와 계획별 하위 경로를 분리해 공개 초안과 비공개 상세 정보가 섞이지 않게 하는 규칙이다.
 - [암호화된 일정 데이터 발행 방식](kb/entities/encrypted-itinerary-payload.md) - 일정과 미렌더링 계획 원칙의 비추적 원본을 AES-GCM 암호문으로 발행하는 흐름을 정의한다.
 - [이베리아 여행 도시별 와인 노트](kb/entities/iberian-wine-guide.md) - 공개 계획 페이지의 도시별 와인 섹션 구성, 취향 기준, 후보 기록·사진 규칙을 정리한다.
 
 ## 결정
+
+- [배포 페이지의 site/ 계층 이동](kb/decisions/2026-12-23-site-layer.md) - 배포되는 정적 페이지를 `site/` 아래로 옮기고 GitHub Pages 배포 경로를 `site`로 제한한 결정이다.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createEncryptedPayload,
   decryptPayload,
-} from '../info/plan/iberian-passage-2026/crypto.js';
+} from '../site/info/plan/iberian-passage-2026/crypto.js';
 
 const plaintext = 'A non-sensitive itinerary fixture.';
 const passphrase = 'test-only-passphrase-2026';

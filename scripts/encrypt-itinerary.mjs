@@ -2,7 +2,7 @@ import { access, readFile, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
-import { createEncryptedPayload } from '../info/plan/iberian-passage-2026/crypto.js';
+import { createEncryptedPayload } from '../site/info/plan/iberian-passage-2026/crypto.js';
 
 function parseArguments(argumentsList) {
   const values = new Map();

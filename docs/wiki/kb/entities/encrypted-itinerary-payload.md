@@ -1,5 +1,5 @@
 ---
-updated: 2026-10-29
+updated: 2026-12-23
 tags: [web-crypto, encrypted-itinerary, private-itinerary]
 ---
 
@@ -15,12 +15,12 @@ tags: [web-crypto, encrypted-itinerary, private-itinerary]
 ```text
 private/{plan}.html 또는 private/{plan}.md (Git 비추적 평문)
   → scripts/encrypt-itinerary.mjs (로컬 비밀 구문 입력 또는 환경 변수)
-  → info/plan/{plan-slug}/data.enc.json (배포 가능한 암호문)
+  → site/info/plan/{plan-slug}/data.enc.json (배포 가능한 암호문)
   → unlock.js (브라우저 메모리 복호화)
 
 private/{plan}.principles.md (Git 비추적 계획 원칙 평문)
   → scripts/encrypt-itinerary.mjs (위 일정과 같은 비밀 구문)
-  → info/plan/{plan-slug}/principles.enc.json (배포 가능한 암호문, 페이지 미사용)
+  → site/info/plan/{plan-slug}/principles.enc.json (배포 가능한 암호문, 페이지 미사용)
 ```
 
 암호문은 PBKDF2-SHA-256으로 비밀 구문에서 키를 파생하고, 매번 새 salt와 IV를 생성해 AES-GCM으로
@@ -51,7 +51,7 @@ private/{plan}.principles.md (Git 비추적 계획 원칙 평문)
 - `data.enc.json`은 기본적으로 같은 이름의 기존 파일을 덮어쓰지 않는다. 교체가 의도된 경우에만
   `--replace`를 명시한다.
 - 자동화에서는 argv가 아니라 `ITINERARY_PASSPHRASE` 환경 변수로 비밀 구문을 전달할 수 있다.
-  예: `ITINERARY_PASSPHRASE=... node scripts/encrypt-itinerary.mjs --input private/{plan}.html --output info/plan/{plan-slug}/data.enc.json --replace`.
+  예: `ITINERARY_PASSPHRASE=... node scripts/encrypt-itinerary.mjs --input private/{plan}.html --output site/info/plan/{plan-slug}/data.enc.json --replace`.
   변수값도 셸 이력·로그에 남지 않도록 안전한 실행 환경에서만 쓴다.
 - 평문을 고친 뒤에는 즉시 `--replace`로 암호문을 다시 발행하고 `git status --short --ignored`로
   평문은 무시되고 암호문만 변경됐는지 확인한다. 평문이 암호문보다 새로우면 발행 완료로 취급하지 않는다.
@@ -77,6 +77,7 @@ private/{plan}.principles.md (Git 비추적 계획 원칙 평문)
 
 - [비공개 여행 일정의 단계적 구체화](../concepts/private-itinerary-planning.md)
 - [여러 계획을 분리하는 정보 구조](plan-index-structure.md)
+- [배포 페이지의 site/ 계층 이동](../decisions/2026-12-23-site-layer.md)
 
 ## 출처
 

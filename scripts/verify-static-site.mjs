@@ -5,14 +5,7 @@ import { join, relative } from 'node:path';
 
 const execFileAsync = promisify(execFile);
 
-const ignoredDirectories = new Set([
-  '.git',
-  '.idea',
-  '.serena',
-  'docs',
-  'node_modules',
-  'private',
-]);
+const siteDirectory = join(process.cwd(), 'site');
 
 async function findHtmlFiles(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -20,9 +13,7 @@ async function findHtmlFiles(directory) {
 
   for (const entry of entries) {
     if (entry.isDirectory()) {
-      if (!ignoredDirectories.has(entry.name)) {
-        files.push(...(await findHtmlFiles(join(directory, entry.name))));
-      }
+      files.push(...(await findHtmlFiles(join(directory, entry.name))));
       continue;
     }
 
@@ -32,7 +23,13 @@ async function findHtmlFiles(directory) {
   return files;
 }
 
-const htmlFiles = await findHtmlFiles(process.cwd());
+let htmlFiles = [];
+try {
+  htmlFiles = await findHtmlFiles(siteDirectory);
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+  // A missing site/ directory is reported below as a missing entry point.
+}
 const errors = [];
 
 function isEncryptedPayload(payload) {
@@ -46,13 +43,13 @@ function isEncryptedPayload(payload) {
 
 let planEntries = [];
 try {
-  planEntries = await readdir(join(process.cwd(), 'info', 'plan'), { withFileTypes: true });
+  planEntries = await readdir(join(siteDirectory, 'info', 'plan'), { withFileTypes: true });
 } catch {
   // Plans are optional for generic static-site verification.
 }
 
 for (const entry of planEntries.filter((entry) => entry.isDirectory())) {
-  const planDirectory = join(process.cwd(), 'info', 'plan', entry.name);
+  const planDirectory = join(siteDirectory, 'info', 'plan', entry.name);
   const payloadEntries = await readdir(planDirectory, { withFileTypes: true });
 
   for (const payloadEntry of payloadEntries.filter((item) => item.isFile() && item.name.endsWith('.enc.json'))) {
@@ -88,7 +85,7 @@ for (const entry of planEntries.filter((entry) => entry.isDirectory())) {
     for (const source of privateEntries.filter((item) => item.isFile() && item.name.startsWith(`${entry.name}.`) && item.name.endsWith('.md'))) {
       const name = source.name.slice(entry.name.length + 1, -'.md'.length);
       if (name && !payloadEntries.some((item) => item.name === `${name}.enc.json`)) {
-        errors.push(`info/plan/${entry.name}/${name}.enc.json: missing encrypted payload for private/${source.name}`);
+        errors.push(`site/info/plan/${entry.name}/${name}.enc.json: missing encrypted payload for private/${source.name}`);
       }
     }
   } catch {
@@ -105,8 +102,8 @@ try {
   // Git is optional for generic static-site verification.
 }
 
-if (!htmlFiles.some((file) => relative(process.cwd(), file) === 'index.html')) {
-  errors.push('Missing the GitHub Pages entry point: index.html');
+if (!htmlFiles.some((file) => relative(process.cwd(), file) === join('site', 'index.html'))) {
+  errors.push('Missing the GitHub Pages entry point: site/index.html');
 }
 
 for (const file of htmlFiles) {

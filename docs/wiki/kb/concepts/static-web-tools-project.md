@@ -1,5 +1,5 @@
 ---
-updated: 2026-08-20
+updated: 2026-12-23
 tags: [static-site, github-pages, browser-tools]
 ---
 
@@ -27,9 +27,9 @@ tags: [static-site, github-pages, browser-tools]
 
 ## 배포와 비공개 원본
 
-- `main` 푸시와 수동 실행 시 `.github/workflows/deploy-pages.yml`이 정적 사이트 검증 뒤 GitHub Pages에 배포한다.
+- `main` 푸시와 수동 실행 시 `.github/workflows/deploy-pages.yml`이 정적 사이트 검증 뒤 `site/` 디렉터리를 배포물로 GitHub Pages에 올린다.
 - GitHub Pages 설정의 게시 원본은 `GitHub Actions`로 선택해야 한다.
-- `private/`는 Git에서 제외하며, 평문 계획 원본처럼 배포하면 안 되는 파일을 둔다. 정적 사이트 검증도 이 디렉터리를 검사하지 않는다.
+- `private/`는 Git에서 제외하며, 평문 계획 원본처럼 배포하면 안 되는 파일을 둔다. 정적 사이트 검증은 `site/` 아래의 HTML만 검사하며 `private/`의 평문 최신성과 비추적 상태를 별도로 확인한다.
 
 ## 영향 범위
 
@@ -40,6 +40,7 @@ tags: [static-site, github-pages, browser-tools]
 ## 관련 문서
 
 - [LLM 위키 개념](../../about.md)
+- [배포 페이지의 site/ 계층 이동](../decisions/2026-12-23-site-layer.md)
 
 ## 출처
 
