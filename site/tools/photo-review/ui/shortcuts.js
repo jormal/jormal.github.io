@@ -37,6 +37,8 @@ export function bindShortcuts({
   canOpenSelectedPhoto,
   onPrevPhoto,
   onNextPhoto,
+  onNextUnrated,
+  onPrevUnrated,
   onGridPrevRow,
   onGridNextRow,
   onFirstPhoto,
@@ -50,6 +52,9 @@ export function bindShortcuts({
   onFocusNote,
   onExitNote,
   onSaveNoteAndNext,
+  onFilterRating,
+  onToggleFilterMode,
+  onClearFilter,
 }) {
   const handleKeydown = (event) => {
     if (!isWorkspaceActive()) return;
@@ -110,6 +115,16 @@ export function bindShortcuts({
         event.preventDefault();
         onNextPhoto?.();
         break;
+      case ACTIONS.NEXT_UNRATED:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onNextUnrated?.();
+        break;
+      case ACTIONS.PREV_UNRATED:
+        if (!hasPhotos()) return;
+        event.preventDefault();
+        onPrevUnrated?.();
+        break;
       case ACTIONS.GRID_PREV_ROW:
         if (!hasPhotos()) return;
         event.preventDefault();
@@ -169,6 +184,26 @@ export function bindShortcuts({
       case ACTIONS.SAVE_NOTE_NEXT:
         event.preventDefault();
         onSaveNoteAndNext?.();
+        break;
+      case ACTIONS.FILTER_RATING_1:
+      case ACTIONS.FILTER_RATING_2:
+      case ACTIONS.FILTER_RATING_3:
+      case ACTIONS.FILTER_RATING_4:
+      case ACTIONS.FILTER_RATING_5:
+        event.preventDefault();
+        onFilterRating?.(Number(action.slice(-1)));
+        break;
+      case ACTIONS.FILTER_UNRATED:
+        event.preventDefault();
+        onFilterRating?.(0);
+        break;
+      case ACTIONS.TOGGLE_FILTER_MODE:
+        event.preventDefault();
+        onToggleFilterMode?.();
+        break;
+      case ACTIONS.CLEAR_FILTER:
+        event.preventDefault();
+        onClearFilter?.();
         break;
       case ACTIONS.CLOSE_MODAL:
         // Native <dialog> handles Escape via its cancel event.

@@ -337,6 +337,19 @@ export function formatThumbnailProgress(progress) {
   return `썸네일 ${formatNumber(progress.completed)} / ${formatNumber(progress.total)}`;
 }
 
+export function formatFilterChipLabel(filter, count) {
+  if (!filter) return '';
+  const label = filter.rating === 0 ? '미평가' : `★${filter.rating}`;
+  const mode = filter.rating !== 0 && filter.mode === 'at-least' ? ' 이상' : '';
+  return `${label}${mode} ${formatNumber(count)}장`;
+}
+
+export function formatFilterChipAriaLabel(label) {
+  return `${label}, 필터 해제`;
+}
+
+export const FILTER_EMPTY_MESSAGE = '조건에 맞는 사진이 없습니다';
+
 export function formatTileAriaLabel({ name, rating, hasNote = false }) {
   const parts = [name];
   if (isValidRating(rating)) {

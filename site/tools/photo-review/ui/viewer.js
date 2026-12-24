@@ -22,11 +22,13 @@ export function createViewer({
   captionEl,
   captionNameEl,
   captionCounterEl,
+  captionOutsideEl,
   prevBtnEl,
   nextBtnEl,
   onPrev,
   onNext,
   onOpenOtherFolder,
+  onClearFilter,
   onPhotoLoaded,
 }) {
   let loadToken = 0;
@@ -58,7 +60,11 @@ export function createViewer({
   });
 
   emptyOpenBtnEl.addEventListener('click', () => {
-    onOpenOtherFolder?.();
+    if (emptyOpenBtnEl.dataset.action === 'clear-filter') {
+      onClearFilter?.();
+    } else {
+      onOpenOtherFolder?.();
+    }
   });
 
   const updateNavButtons = (index, total) => {
@@ -87,6 +93,7 @@ export function createViewer({
 
     captionNameEl.textContent = entry.name;
     captionCounterEl.textContent = `${formatNumber(index + 1)} / ${formatNumber(total)}`;
+    captionOutsideEl.hidden = !entry.outOfFilter;
     captionEl.hidden = false;
 
     let objectUrl = null;
@@ -138,7 +145,10 @@ export function createViewer({
     }
   };
 
-  const showEmpty = (message = '이 폴더에는 파일이 없습니다.') => {
+  const showEmpty = (
+    message = '이 폴더에는 파일이 없습니다.',
+    { clearFilter = false } = {},
+  ) => {
     loadToken += 1;
     revokeActiveUrl();
 
@@ -147,8 +157,13 @@ export function createViewer({
     imgEl.alt = '';
     errorCardEl.hidden = true;
     captionEl.hidden = true;
+    captionOutsideEl.hidden = true;
 
     emptyMessageEl.textContent = message;
+    emptyOpenBtnEl.textContent = clearFilter ? '필터 해제' : '다른 폴더 선택';
+    emptyOpenBtnEl.dataset.action = clearFilter
+      ? 'clear-filter'
+      : 'open-folder';
     emptyCardEl.hidden = false;
     updateNavButtons(0, 0);
   };
@@ -163,13 +178,19 @@ export function createViewer({
     errorCardEl.hidden = true;
     emptyCardEl.hidden = true;
     captionEl.hidden = true;
+    captionOutsideEl.hidden = true;
     updateNavButtons(0, 0);
+  };
+
+  const updateCaptionOutside = (isOutside) => {
+    captionOutsideEl.hidden = !isOutside;
   };
 
   return {
     showPhoto,
     showEmpty,
     reset,
+    updateCaptionOutside,
     focusStage,
   };
 }

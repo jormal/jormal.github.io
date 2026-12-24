@@ -80,6 +80,7 @@ function syncTileElement(
   refs.ratingEl.textContent = rating !== null ? `★${rating}` : '';
   refs.ratingEl.hidden = rating === null;
   refs.noteEl.hidden = !hasNote;
+  refs.outsideEl.hidden = !photo.outOfFilter;
 }
 
 function createTileElement(photo, index, idPrefix, className, hasBoundary) {
@@ -104,11 +105,12 @@ function createTileElement(photo, index, idPrefix, className, hasBoundary) {
   const heicLabelEl = createHiddenSpan('pr-tile-placeholder', 'HEIC');
   const ratingEl = createHiddenSpan('pr-tile-rating');
   const noteEl = createHiddenSpan('pr-tile-note', '✎');
+  const outsideEl = createHiddenSpan('pr-tile-outside', '필터 밖');
   noteEl.title = '메모 있음';
 
-  surfaceEl.append(imgEl, heicLabelEl, ratingEl, noteEl);
+  surfaceEl.append(imgEl, heicLabelEl, ratingEl, noteEl, outsideEl);
   tileEl.append(surfaceEl);
-  tileRefsMap.set(tileEl, { imgEl, heicLabelEl, ratingEl, noteEl });
+  tileRefsMap.set(tileEl, { imgEl, heicLabelEl, ratingEl, noteEl, outsideEl });
   return tileEl;
 }
 
@@ -137,6 +139,7 @@ export function createStripGrid({
   gridSpacerEl,
   gridTilesEl,
   gridEmptyEl,
+  gridEmptyMessageEl,
   gridSizeSwitchEl,
   gridSizeSBtnEl,
   gridSizeMBtnEl,
@@ -475,7 +478,7 @@ export function createStripGrid({
       gridEmptyEl.hidden = !isEmpty;
       if (isEmpty) {
         gridFolderHeaderEl.textContent = '';
-        gridEmptyEl.textContent = emptyMessage;
+        gridEmptyMessageEl.textContent = emptyMessage;
       }
     },
     onRangeComputed: (range, columns) => {
@@ -570,6 +573,13 @@ export function createStripGrid({
     activeList.updateSelection();
   };
 
+  const updatePhoto = (photo) => {
+    const index = photos.findIndex((item) => item.relPath === photo.relPath);
+    if (index < 0) return;
+    photos[index] = photo;
+    lists.forEach((list) => list.updateTile(photo.relPath));
+  };
+
   const reset = () => {
     photos = [];
     rootName = '';
@@ -591,6 +601,7 @@ export function createStripGrid({
     setPhotos,
     setView,
     setCurrentIndex,
+    updatePhoto,
     updateTile: (relPath) => lists.forEach((list) => list.updateTile(relPath)),
     refreshVisibleTiles: () => lists.forEach((list) => list.refreshTiles()),
     focusGrid,

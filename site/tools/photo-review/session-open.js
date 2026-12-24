@@ -329,6 +329,7 @@ export async function loadAndReconcileRecord({
   let seenSidecar = Boolean(storedAlbum?.seenSidecar);
   let lastExportedAt = storedAlbum?.lastExportedAt ?? null;
   let browserLastPath = storedAlbum?.lastPath ?? null;
+  const viewState = storedAlbum?.viewState ?? null;
   let pendingPaths = new Set();
 
   if (sidecarRecord && storedRecordValid) {
@@ -414,6 +415,7 @@ export async function loadAndReconcileRecord({
     seenSidecar,
     lastExportedAt,
     browserLastPath,
+    viewState,
     storedUpdatedAt: storedAlbum?.updatedAt,
     storageError,
   };
@@ -498,6 +500,7 @@ export function buildOpenedSessionFields({
     lastExportedAt: recordStep.lastExportedAt,
     sidecarSavedAt: sidecarRecord?.savedAt ?? null,
     lastPath: initialPos.matchedPath,
+    viewState: recordStep.viewState,
     lastOpenedAt: nowIso,
     seenSidecar: recordStep.seenSidecar,
     lastSavedAt: computeLastSavedAt(

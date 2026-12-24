@@ -274,6 +274,19 @@ export function createThumbnailController({
     }, REPRIORITIZE_DEBOUNCE_MS);
   };
 
+  const setPriorityOrder = (photos = []) => {
+    const orderedPaths = Array.isArray(photos)
+      ? photos.map((photo) => photo.relPath)
+      : [];
+    const included = new Set(orderedPaths);
+    for (const relPath of photoByPath.keys()) {
+      if (!included.has(relPath)) orderedPaths.push(relPath);
+    }
+    pathIndex = createPathIndex(orderedPaths);
+    priorityContext = createPriorityContext(priorityContext, pathIndex);
+    pool.reprioritize(priorityContext);
+  };
+
   const syncViewport = ({
     renderedPaths: nextRenderedPaths = [],
     visiblePaths: nextVisiblePaths = [],
@@ -371,6 +384,7 @@ export function createThumbnailController({
   return {
     startSession,
     updateContext,
+    setPriorityOrder,
     syncViewport,
     getThumbnailState,
     markThumbnailUsed,

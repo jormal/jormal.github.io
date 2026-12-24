@@ -44,10 +44,13 @@ import {
   comparePhotoPath,
   countByRating,
   createOutOfFilterState,
+  findAdjacentFolderIndex,
+  findUnratedPhotoIndex,
   filterAndSortPhotos,
   filterPhotoEntries,
   flattenFileTree,
   matchesRatingFilter,
+  normalizePhotoViewState,
   normalizeRating,
   sortPhotos,
   updateOutOfFilterOnNavigate,
@@ -172,6 +175,41 @@ test('schema: exports format, version, filename, and rating bounds constants', (
   assert.equal(SIDECAR_FILENAME, 'photo-review.json');
   assert.equal(MIN_RATING, 1);
   assert.equal(MAX_RATING, 5);
+});
+
+test('filter: normalizes persisted view state and rejects invalid values', () => {
+  assert.deepEqual(
+    normalizePhotoViewState({
+      filter: { rating: 3, mode: FILTER_MODES.AT_LEAST },
+      sort: { field: SORT_FIELDS.RATING },
+    }),
+    {
+      filter: { rating: 3 },
+      mode: FILTER_MODES.AT_LEAST,
+      sort: { field: SORT_FIELDS.RATING, order: SORT_ORDERS.DESC },
+    },
+  );
+  assert.deepEqual(normalizePhotoViewState({ filter: { rating: 8 } }), {
+    filter: null,
+    mode: FILTER_MODES.EXACT,
+    sort: { field: SORT_FIELDS.PATH, order: SORT_ORDERS.ASC },
+  });
+  assert.deepEqual(normalizePhotoViewState({ mode: FILTER_MODES.AT_LEAST }), {
+    filter: null,
+    mode: FILTER_MODES.AT_LEAST,
+    sort: { field: SORT_FIELDS.PATH, order: SORT_ORDERS.ASC },
+  });
+  assert.deepEqual(
+    normalizePhotoViewState({
+      filter: { rating: 0 },
+      mode: FILTER_MODES.AT_LEAST,
+    }),
+    {
+      filter: { rating: 0 },
+      mode: FILTER_MODES.AT_LEAST,
+      sort: { field: SORT_FIELDS.PATH, order: SORT_ORDERS.ASC },
+    },
+  );
 });
 
 test('schema: creates empty record without mutating input options', () => {
@@ -966,6 +1004,39 @@ test('filter: evaluates exact, at-least, and unrated-only rating boundaries', ()
   );
 });
 
+test('filter: finds unrated photos in both directions and handles boundaries', () => {
+  const photos = [
+    { relPath: 'a.jpg' },
+    { relPath: 'b.jpg' },
+    { relPath: 'c.jpg' },
+  ];
+  const ratings = new Map([
+    ['a.jpg', 3],
+    ['b.jpg', null],
+    ['c.jpg', 5],
+  ]);
+
+  assert.equal(findUnratedPhotoIndex(photos, ratings, -1, 1), 1);
+  assert.equal(findUnratedPhotoIndex(photos, ratings, 3, -1), 1);
+  assert.equal(findUnratedPhotoIndex(photos, ratings, 2, 1), -1);
+  assert.equal(findUnratedPhotoIndex(photos, ratings, -1, -1), -1);
+});
+
+test('filter: finds the first photo in adjacent folders and handles boundaries', () => {
+  const photos = [
+    { relPath: 'day1/a.jpg' },
+    { relPath: 'day1/b.jpg' },
+    { relPath: 'day2/a.jpg' },
+    { relPath: 'day2/b.jpg' },
+    { relPath: 'day3/a.jpg' },
+  ];
+
+  assert.equal(findAdjacentFolderIndex(photos, 1, 1), 2);
+  assert.equal(findAdjacentFolderIndex(photos, 4, -1), 2);
+  assert.equal(findAdjacentFolderIndex(photos, 0, -1), -1);
+  assert.equal(findAdjacentFolderIndex(photos, 4, 1), -1);
+});
+
 test('filter: excludes non-photo files and keeps rating counts across all photos regardless of filter', () => {
   const entries = [
     { relPath: 'day1/IMG_1.JPG', lastModified: 1000, size: 100 },
@@ -1132,6 +1203,76 @@ test('filter: retains auto-advanced out-of-filter photo for back navigation and 
   assert.deepEqual(
     finalView.items.map((item) => item.relPath),
     ['p2.jpg', 'p3.jpg'],
+  );
+});
+
+test('filter: counts only filter matches when retaining out-of-filter photos', () => {
+  const entries = [
+    { relPath: 'IMG_1.JPG', lastModified: 1000, size: 100 },
+    { relPath: 'IMG_2.JPG', lastModified: 2000, size: 100 },
+    { relPath: 'IMG_3.JPG', lastModified: 3000, size: 100 },
+  ];
+  const ratings = {
+    'IMG_1.JPG': { rating: 2 },
+    'IMG_2.JPG': { rating: 5 },
+    'IMG_3.JPG': { rating: 4 },
+  };
+  const outOfFilterState = updateOutOfFilterOnRating(createOutOfFilterState(), {
+    path: 'IMG_1.JPG',
+    matchesFilter: false,
+  });
+
+  const filtered = filterAndSortPhotos(entries, ratings, {
+    filter: { rating: 4, mode: FILTER_MODES.AT_LEAST },
+    outOfFilterState,
+  });
+  assert.deepEqual(
+    filtered.items.map((item) => [item.relPath, item.outOfFilter]),
+    [
+      ['IMG_1.JPG', true],
+      ['IMG_2.JPG', false],
+      ['IMG_3.JPG', false],
+    ],
+  );
+  assert.equal(filtered.matchedCount, 2);
+
+  const unfiltered = filterAndSortPhotos(entries, ratings);
+  assert.equal(unfiltered.matchedCount, 3);
+});
+
+test('filter: sorts equal ratings and unrated photos by natural path order', () => {
+  const entries = [
+    { relPath: 'IMG_20.JPG', lastModified: 1000, size: 100 },
+    { relPath: 'IMG_10.JPG', lastModified: 2000, size: 100 },
+    { relPath: 'IMG_1.JPG', lastModified: 3000, size: 100 },
+    { relPath: 'IMG_2.JPG', lastModified: 4000, size: 100 },
+    { relPath: 'IMG_3.JPG', lastModified: 5000, size: 100 },
+  ];
+  const ratings = {
+    'IMG_20.JPG': { rating: null },
+    'IMG_10.JPG': { rating: 5 },
+    'IMG_1.JPG': { rating: null },
+    'IMG_2.JPG': { rating: 5 },
+    'IMG_3.JPG': { rating: 4 },
+  };
+  const sort = { field: SORT_FIELDS.RATING, order: SORT_ORDERS.DESC };
+  const expected = [
+    'IMG_2.JPG',
+    'IMG_10.JPG',
+    'IMG_3.JPG',
+    'IMG_1.JPG',
+    'IMG_20.JPG',
+  ];
+
+  assert.deepEqual(
+    sortPhotos(entries, ratings, sort).map((item) => item.relPath),
+    expected,
+  );
+  assert.deepEqual(
+    filterAndSortPhotos(entries, ratings, { sort }).items.map(
+      (item) => item.relPath,
+    ),
+    expected,
   );
 });
 

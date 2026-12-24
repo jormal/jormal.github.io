@@ -1,4 +1,8 @@
-import { isSupportedPhotoPath, normalizeRelativePath } from './keys.js';
+import {
+  getFolderPath,
+  isSupportedPhotoPath,
+  normalizeRelativePath,
+} from './keys.js';
 import { SIDECAR_FILENAME, isValidRating } from './schema.js';
 
 export const FILE_TREE_ROW_KINDS = Object.freeze({
@@ -22,6 +26,54 @@ export const SORT_ORDERS = Object.freeze({
   ASC: 'asc',
   DESC: 'desc',
 });
+
+export function normalizePhotoViewState(value = {}) {
+  const rawFilter = value?.filter;
+  const rawRating = rawFilter?.rating;
+  const rating = rawRating === 0 || isValidRating(rawRating) ? rawRating : null;
+  const mode =
+    (value?.mode ?? rawFilter?.mode) === FILTER_MODES.AT_LEAST
+      ? FILTER_MODES.AT_LEAST
+      : FILTER_MODES.EXACT;
+  const field = Object.values(SORT_FIELDS).includes(value?.sort?.field)
+    ? value.sort.field
+    : SORT_FIELDS.PATH;
+
+  return {
+    filter: rating === null ? null : { rating },
+    mode,
+    sort: {
+      field,
+      order: field === SORT_FIELDS.RATING ? SORT_ORDERS.DESC : SORT_ORDERS.ASC,
+    },
+  };
+}
+
+export function findAdjacentFolderIndex(photos, currentIndex, direction) {
+  if (currentIndex < 0 || currentIndex >= photos.length) return -1;
+  const currentFolder = getFolderPath(photos[currentIndex].relPath);
+  if (direction > 0) {
+    for (let index = currentIndex + 1; index < photos.length; index += 1) {
+      if (getFolderPath(photos[index].relPath) !== currentFolder) return index;
+    }
+    return -1;
+  }
+
+  let index = currentIndex - 1;
+  while (index >= 0 && getFolderPath(photos[index].relPath) === currentFolder) {
+    index -= 1;
+  }
+  if (index < 0) return -1;
+
+  const targetFolder = getFolderPath(photos[index].relPath);
+  while (
+    index > 0 &&
+    getFolderPath(photos[index - 1].relPath) === targetFolder
+  ) {
+    index -= 1;
+  }
+  return index;
+}
 
 const naturalCollator = new Intl.Collator('en', {
   numeric: true,
@@ -72,12 +124,21 @@ export function filterPhotoEntries(entries) {
   );
 }
 
-function countByRatingWithLookup(photos, lookup) {
+function preparePhotosWithRatings(photos, lookup) {
+  return photos.map((photo) => {
+    const relPath = normalizeRelativePath(photo.relPath);
+    return {
+      photo,
+      relPath,
+      rating: getRatingForPath(lookup, relPath),
+    };
+  });
+}
+
+function countPreparedPhotos(preparedPhotos) {
   const byRating = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
 
-  for (const photo of photos) {
-    const relPath = normalizeRelativePath(photo.relPath);
-    const rating = getRatingForPath(lookup, relPath);
+  for (const { rating } of preparedPhotos) {
     if (rating === null) {
       byRating[0] += 1;
     } else {
@@ -85,7 +146,7 @@ function countByRatingWithLookup(photos, lookup) {
     }
   }
 
-  const total = photos.length;
+  const total = preparedPhotos.length;
   const unrated = byRating[0];
 
   return {
@@ -99,7 +160,31 @@ function countByRatingWithLookup(photos, lookup) {
 export function countByRating(entries, ratingsByPath = null) {
   const photos = filterPhotoEntries(entries);
   const lookup = normalizeRatingsLookup(ratingsByPath);
-  return countByRatingWithLookup(photos, lookup);
+  return countPreparedPhotos(preparePhotosWithRatings(photos, lookup));
+}
+
+export function findUnratedPhotoIndex(
+  entries,
+  ratingsByPath = null,
+  startIndex = -1,
+  direction = 1,
+) {
+  const photos = Array.isArray(entries) ? entries : [];
+  const lookup = normalizeRatingsLookup(ratingsByPath);
+  const step = direction < 0 ? -1 : 1;
+  for (
+    let index = startIndex + step;
+    index >= 0 && index < photos.length;
+    index += step
+  ) {
+    if (
+      getRatingForPath(lookup, normalizeRelativePath(photos[index].relPath)) ===
+      null
+    ) {
+      return index;
+    }
+  }
+  return -1;
 }
 
 export function matchesRatingFilter(rating, filter) {
@@ -168,35 +253,30 @@ function sortPhotosWithLookup(
   const field = sort?.field ?? SORT_FIELDS.PATH;
   const direction = sort?.order === SORT_ORDERS.DESC ? -1 : 1;
 
-  const prepared = photos.map((photo) => {
-    const relPath = normalizeRelativePath(photo.relPath);
-    return {
-      photo,
-      relPath,
-      rating: getRatingForPath(lookup, relPath),
-    };
-  });
+  const prepared = preparePhotosWithRatings(photos, lookup);
 
-  prepared.sort((a, b) => {
+  prepared.sort(createPhotoComparator(field, direction));
+
+  return prepared.map((item) => ({
+    ...item.photo,
+    relPath: item.relPath,
+  }));
+}
+
+function createPhotoComparator(field, direction) {
+  return (a, b) => {
     let diff = 0;
     if (field === SORT_FIELDS.LAST_MODIFIED) {
       diff = (a.photo.lastModified - b.photo.lastModified) * direction;
     } else if (field === SORT_FIELDS.RATING) {
-      const ratingA = a.rating ?? 0;
-      const ratingB = b.rating ?? 0;
-      diff = (ratingA - ratingB) * direction;
+      diff = ((a.rating ?? 0) - (b.rating ?? 0)) * direction;
     } else {
       return comparePhotoPath(a.relPath, b.relPath) * direction;
     }
 
     if (diff !== 0) return diff;
     return comparePhotoPath(a.relPath, b.relPath);
-  });
-
-  return prepared.map((item) => ({
-    ...item.photo,
-    relPath: item.relPath,
-  }));
+  };
 }
 
 export function sortPhotos(
@@ -287,8 +367,12 @@ export function filterAndSortPhotos(
 
   const photos = filterPhotoEntries(entries);
   const lookup = normalizeRatingsLookup(ratingsByPath);
-  const counts = countByRatingWithLookup(photos, lookup);
-  const sorted = sortPhotosWithLookup(photos, lookup, sort);
+  const sorted = preparePhotosWithRatings(photos, lookup);
+  const counts = countPreparedPhotos(sorted);
+  const field = sort?.field ?? SORT_FIELDS.PATH;
+  const direction = sort?.order === SORT_ORDERS.DESC ? -1 : 1;
+
+  sorted.sort(createPhotoComparator(field, direction));
 
   const retainedPaths = new Set();
   if (outOfFilterState?.currentPath) {
@@ -301,17 +385,18 @@ export function filterAndSortPhotos(
   }
 
   const items = [];
-  for (const photo of sorted) {
-    const rating = getRatingForPath(lookup, photo.relPath);
+  let matchedCount = 0;
+  for (const { photo, relPath, rating } of sorted) {
     const matches = matchesRatingFilter(rating, filter);
     if (matches) {
-      items.push({ ...photo, rating, outOfFilter: false });
-    } else if (retainedPaths.has(photo.relPath)) {
-      items.push({ ...photo, rating, outOfFilter: true });
+      matchedCount += 1;
+      items.push({ ...photo, relPath, rating, outOfFilter: false });
+    } else if (retainedPaths.has(relPath)) {
+      items.push({ ...photo, relPath, rating, outOfFilter: true });
     }
   }
 
-  return { items, counts };
+  return { items, counts, matchedCount };
 }
 
 function createFolderNode(name, path, depth) {

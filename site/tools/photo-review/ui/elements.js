@@ -53,6 +53,7 @@ export function getAppElements(root = document) {
     gridSizeSBtn: root.getElementById('grid-size-s-btn'),
     gridSizeMBtn: root.getElementById('grid-size-m-btn'),
     contextFolderPath: root.getElementById('context-folder-path'),
+    contextFilterChip: root.getElementById('context-filter-chip'),
     thumbnailProgress: root.getElementById('thumbnail-progress'),
     singlePane: root.getElementById('single-pane'),
     singleView: root.getElementById('single-view'),
@@ -66,6 +67,8 @@ export function getAppElements(root = document) {
     gridSpacer: root.getElementById('grid-spacer'),
     gridTiles: root.getElementById('grid-tiles'),
     gridEmpty: root.getElementById('grid-empty'),
+    gridEmptyMessage: root.getElementById('grid-empty-message'),
+    gridEmptyClearBtn: root.getElementById('grid-empty-clear-btn'),
     stageImg: root.getElementById('stage-img'),
     stageErrorCard: root.getElementById('stage-error-card'),
     stageErrorKind: root.getElementById('stage-error-kind'),
@@ -77,6 +80,7 @@ export function getAppElements(root = document) {
     stageCaption: root.getElementById('stage-caption'),
     stageCaptionName: root.getElementById('stage-caption-name'),
     stageCaptionCounter: root.getElementById('stage-caption-counter'),
+    stageCaptionOutside: root.getElementById('stage-caption-outside'),
     stagePrevBtn: root.getElementById('stage-prev-btn'),
     stageNextBtn: root.getElementById('stage-next-btn'),
     fileTreeView: root.getElementById('file-tree-view'),
@@ -107,5 +111,18 @@ export function getAppElements(root = document) {
     panelModified: root.getElementById('panel-modified'),
     panelFolderSummaryRow: root.getElementById('panel-folder-summary-row'),
     panelFolderSummary: root.getElementById('panel-folder-summary'),
+    panelFilterSection: root.getElementById('panel-filter-section'),
+    filterModeExact: root.getElementById('filter-mode-exact'),
+    filterModeAtLeast: root.getElementById('filter-mode-at-least'),
+    filterSortSelect: root.getElementById('filter-sort-select'),
+    ratingSummaryRows: Array.from(
+      root.querySelectorAll('#rating-summary-rows [data-filter-rating]'),
+    ),
+    ratingSummaryBars: Array.from(
+      root.querySelectorAll('.pr-rating-summary-bar'),
+    ),
+    ratingSummaryCounts: Array.from(
+      root.querySelectorAll('.pr-rating-summary-count'),
+    ),
   };
 }

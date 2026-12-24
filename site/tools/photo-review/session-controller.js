@@ -63,6 +63,7 @@ function createEmptySessionState() {
     lastExportedAt: null,
     sidecarSavedAt: null,
     lastPath: null,
+    viewState: null,
     lastOpenedAt: null,
     seenSidecar: false,
     lastSavedAt: null,
@@ -177,6 +178,7 @@ export function createSessionController({
       directoryHandle: targetState.rootHandle,
       lastExportedAt: targetState.lastExportedAt,
       lastPath: targetState.lastPath,
+      viewState: targetState.viewState,
       seenSidecar: targetState.seenSidecar,
       updatedAt: createNowIso(),
     };
@@ -660,6 +662,14 @@ export function createSessionController({
     void enqueuePersistFor(state);
   };
 
+  const getViewState = () => state.viewState;
+
+  const updateViewState = (viewState) => {
+    if (!state.active) return;
+    state.viewState = viewState;
+    void enqueuePersistFor(state);
+  };
+
   const exportCurrentRecord = (currentPath) => {
     if (!state.active || !state.record) return null;
 
@@ -803,6 +813,8 @@ export function createSessionController({
     updateRating,
     updateNote,
     updateLastPath,
+    getViewState,
+    updateViewState,
     exportCurrentRecord,
     importRecordFile,
     requestWritePermission,

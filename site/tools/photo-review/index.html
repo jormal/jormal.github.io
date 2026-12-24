@@ -400,6 +400,12 @@
               class="pr-context-path"
               aria-label="현재 폴더 경로"
             ></p>
+            <button
+              type="button"
+              id="context-filter-chip"
+              class="pr-filter-chip"
+              hidden
+            ></button>
             <span
               id="thumbnail-progress"
               class="pr-context-progress pr-tabular"
@@ -464,6 +470,13 @@
                     id="stage-caption-counter"
                     class="pr-stage-caption-counter"
                   ></span>
+                  <span
+                    id="stage-caption-outside"
+                    class="pr-outside-filter"
+                    hidden
+                  >
+                    필터 밖
+                  </span>
                 </div>
               </div>
 
@@ -499,7 +512,17 @@
                 <div id="grid-spacer" class="pr-grid-spacer">
                   <div id="grid-tiles" class="pr-grid-tiles"></div>
                 </div>
-                <p id="grid-empty" class="pr-grid-empty" hidden></p>
+                <div id="grid-empty" class="pr-grid-empty" hidden>
+                  <p id="grid-empty-message"></p>
+                  <button
+                    type="button"
+                    id="grid-empty-clear-btn"
+                    class="pr-btn"
+                    hidden
+                  >
+                    필터 해제
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -684,6 +707,107 @@
                 ></dd>
               </div>
             </dl>
+          </section>
+
+          <section
+            id="panel-filter-section"
+            class="pr-panel-section pr-filter-section"
+          >
+            <div class="pr-panel-section-head">
+              <h2 class="pr-panel-subheading">별점별 장수</h2>
+              <div
+                class="pr-filter-mode"
+                role="group"
+                aria-label="별점 필터 조건"
+              >
+                <button
+                  type="button"
+                  id="filter-mode-exact"
+                  class="pr-seg-btn"
+                  aria-pressed="true"
+                >
+                  같음
+                </button>
+                <button
+                  type="button"
+                  id="filter-mode-at-least"
+                  class="pr-seg-btn"
+                  aria-pressed="false"
+                >
+                  이상
+                </button>
+              </div>
+            </div>
+            <label class="pr-filter-sort-label" for="filter-sort-select"
+              >정렬
+              <select id="filter-sort-select" class="pr-filter-sort">
+                <option value="path">경로 순</option>
+                <option value="lastModified">수정 시각</option>
+                <option value="rating">별점</option>
+              </select>
+            </label>
+            <div id="rating-summary-rows" class="pr-rating-summary-rows">
+              <button
+                type="button"
+                class="pr-rating-summary-row"
+                data-filter-rating="5"
+              >
+                <span>★5</span
+                ><span class="pr-rating-summary-track"
+                  ><span class="pr-rating-summary-bar"></span></span
+                ><span class="pr-rating-summary-count pr-tabular">0</span>
+              </button>
+              <button
+                type="button"
+                class="pr-rating-summary-row"
+                data-filter-rating="4"
+              >
+                <span>★4</span
+                ><span class="pr-rating-summary-track"
+                  ><span class="pr-rating-summary-bar"></span></span
+                ><span class="pr-rating-summary-count pr-tabular">0</span>
+              </button>
+              <button
+                type="button"
+                class="pr-rating-summary-row"
+                data-filter-rating="3"
+              >
+                <span>★3</span
+                ><span class="pr-rating-summary-track"
+                  ><span class="pr-rating-summary-bar"></span></span
+                ><span class="pr-rating-summary-count pr-tabular">0</span>
+              </button>
+              <button
+                type="button"
+                class="pr-rating-summary-row"
+                data-filter-rating="2"
+              >
+                <span>★2</span
+                ><span class="pr-rating-summary-track"
+                  ><span class="pr-rating-summary-bar"></span></span
+                ><span class="pr-rating-summary-count pr-tabular">0</span>
+              </button>
+              <button
+                type="button"
+                class="pr-rating-summary-row"
+                data-filter-rating="1"
+              >
+                <span>★1</span
+                ><span class="pr-rating-summary-track"
+                  ><span class="pr-rating-summary-bar"></span></span
+                ><span class="pr-rating-summary-count pr-tabular">0</span>
+              </button>
+              <button
+                type="button"
+                class="pr-rating-summary-row"
+                data-filter-rating="0"
+              >
+                <span>미평가</span
+                ><span class="pr-rating-summary-track"
+                  ><span class="pr-rating-summary-bar"></span></span
+                ><span class="pr-rating-summary-count pr-tabular">0</span>
+              </button>
+            </div>
           </section>
         </aside>
       </section>

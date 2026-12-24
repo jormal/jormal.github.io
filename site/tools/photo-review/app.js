@@ -3,6 +3,8 @@ import {
   SORT_FIELDS,
   SORT_ORDERS,
   buildFileTree,
+  findAdjacentFolderIndex,
+  findUnratedPhotoIndex,
   flattenFileTree,
   sortPhotos,
 } from './core/filter.js';
@@ -26,11 +28,14 @@ import {
 import { getRecentFolders } from './io/store.js';
 import { createSessionController } from './session-controller.js';
 import { createThumbnailController } from './thumbnail-controller.js';
+import { createFilterWorkspaceController } from './filter-workspace-controller.js';
+import { createPhotoListController } from './photo-list-controller.js';
 import { bindDropZone } from './ui/drop-zone.js';
 import { getAppElements } from './ui/elements.js';
 import { createFileTree } from './ui/file-tree.js';
 import {
   EXPORT_DONE_BANNER_MESSAGE,
+  FILTER_EMPTY_MESSAGE,
   GRID_EMPTY_NO_FILES_MESSAGE,
   GRID_EMPTY_NO_PHOTOS_MESSAGE,
   RECENT_FOLDER_READ_DENIED_MESSAGE,
@@ -50,13 +55,13 @@ import {
   getWriteErrorBannerOptions,
 } from './ui/messages.js';
 import { bindPanelResizer, createInfoPanel } from './ui/panel.js';
+import { createRatingSummary } from './ui/rating-summary.js';
 import { createRecentFoldersUI } from './ui/recent-folders.js';
 import { createScreenUI } from './ui/screens.js';
 import { bindShortcuts } from './ui/shortcuts.js';
 import { createStatusUI } from './ui/status.js';
 import { createStripGrid } from './ui/strip-grid.js';
 import { createViewer } from './ui/viewer.js';
-
 function getAncestorFolderPaths(relPath) {
   const folder = getFolderPath(relPath);
   if (!folder) return [];
@@ -69,7 +74,6 @@ function getAncestorFolderPaths(relPath) {
   }
   return ancestors;
 }
-
 function init() {
   const el = getAppElements();
   const screens = createScreenUI({
@@ -89,16 +93,13 @@ function init() {
     loadingIndeterminateEl: el.loadingIndeterminate,
     workspaceScreenEl: el.workspaceScreen,
   });
-
   const missingCapabilities = detectMissingCapabilities();
   if (missingCapabilities.length > 0) {
     screens.showUnsupportedCapabilities(missingCapabilities);
     return;
   }
-
   const useDirectoryPicker = supportsDirectoryPicker();
   screens.setPickerNoticeMode(useDirectoryPicker);
-
   const state = {
     screen: 'landing',
     view: VIEWS.SINGLE,
@@ -116,7 +117,6 @@ function init() {
     scanAbortController: null,
     openToken: 0,
   };
-
   const statusUI = createStatusUI({
     pillBtnEl: el.saveStatusPill,
     popoverEl: el.saveStatusPopover,
@@ -152,7 +152,6 @@ function init() {
       }
     },
   });
-
   const recentFoldersUI = createRecentFoldersUI({
     sectionEl: el.recentFoldersSection,
     listEl: el.recentFoldersList,
@@ -163,17 +162,14 @@ function init() {
       void triggerOpenFolderPicker();
     },
   });
-
   function showStorageErrorBanner() {
     statusUI.showBanner(getStorageErrorBannerOptions());
   }
-
   function showUnexportedThresholdBanner() {
     statusUI.showBanner(
       getUnexportedThresholdBannerOptions({ onExport: () => handleExport() }),
     );
   }
-
   function showWriteErrorBanner(writeError) {
     statusUI.showBanner(
       getWriteErrorBannerOptions({
@@ -183,7 +179,6 @@ function init() {
       }),
     );
   }
-
   function upsertSidecarEntry({ size, lastModified, getFile }) {
     if (state.screen !== 'workspace') return;
 
@@ -218,7 +213,6 @@ function init() {
       panel.showNonPhoto(state.selectedTreeRow.entry);
     }
   }
-
   const session = createSessionController({
     onStorageError: () => {
       if (state.screen === 'workspace') {
@@ -259,7 +253,9 @@ function init() {
       renderStatusSnapshot(session.getStatusSnapshot());
     },
   });
-
+  const photoList = createPhotoListController({
+    getReview: (relPath) => session.getPhotoReview(relPath),
+  });
   function renderThumbnailProgress(progress) {
     if (!progress || !progress.shouldShow || state.screen !== 'workspace') {
       el.thumbnailProgress.hidden = true;
@@ -269,7 +265,6 @@ function init() {
     el.thumbnailProgress.textContent = formatThumbnailProgress(progress);
     el.thumbnailProgress.hidden = false;
   }
-
   const thumbnails = createThumbnailController({
     onThumbnailUpdated: (relPath) => {
       if (state.screen === 'workspace') {
@@ -278,7 +273,6 @@ function init() {
     },
     onProgressChange: renderThumbnailProgress,
   });
-
   const stripGrid = createStripGrid({
     filmstripEl: el.filmstrip,
     filmstripScrollEl: el.filmstripScroll,
@@ -290,6 +284,7 @@ function init() {
     gridSpacerEl: el.gridSpacer,
     gridTilesEl: el.gridTiles,
     gridEmptyEl: el.gridEmpty,
+    gridEmptyMessageEl: el.gridEmptyMessage,
     gridSizeSwitchEl: el.gridSizeSwitch,
     gridSizeSBtnEl: el.gridSizeSBtn,
     gridSizeMBtnEl: el.gridSizeMBtn,
@@ -322,7 +317,6 @@ function init() {
     },
     onReturnFocusToStage: () => viewer.focusStage(),
   });
-
   const panel = createInfoPanel({
     ratingSectionEl: el.panelRatingSection,
     ratingGroupEl: el.panelRatingGroup,
@@ -348,12 +342,23 @@ function init() {
     onNoteCommit: (relPath, note) => handleNoteCommit(relPath, note),
     onReturnFocusToStage: () => focusActiveView(),
   });
-
+  const ratingSummary = createRatingSummary({
+    sectionEl: el.panelFilterSection,
+    modeExactBtnEl: el.filterModeExact,
+    modeAtLeastBtnEl: el.filterModeAtLeast,
+    sortSelectEl: el.filterSortSelect,
+    rowButtons: el.ratingSummaryRows,
+    rowBars: el.ratingSummaryBars,
+    rowCounts: el.ratingSummaryCounts,
+    onToggleRating: (rating) => filterWorkspace.toggle(rating),
+    onSetMode: (mode) => filterWorkspace.setMode(mode),
+    onSetSort: (field) => filterWorkspace.sort(field),
+    onReturnFocusToStage: () => focusActiveView(),
+  });
   bindPanelResizer({
     separatorEl: el.panelResizer,
     containerEl: el.workspaceScreen,
   });
-
   const viewer = createViewer({
     stageEl: el.singleView,
     imgEl: el.stageImg,
@@ -367,11 +372,13 @@ function init() {
     captionEl: el.stageCaption,
     captionNameEl: el.stageCaptionName,
     captionCounterEl: el.stageCaptionCounter,
+    captionOutsideEl: el.stageCaptionOutside,
     prevBtnEl: el.stagePrevBtn,
     nextBtnEl: el.stageNextBtn,
     onPrev: () => goToPhotoIndex(state.currentPhotoIndex - 1),
     onNext: () => goToPhotoIndex(state.currentPhotoIndex + 1),
     onOpenOtherFolder: () => returnToLanding(),
+    onClearFilter: () => filterWorkspace.clear(),
     onPhotoLoaded: ({ relPath, ok, width, height }) => {
       if (ok && width > 0 && height > 0) {
         state.decodedResolutions.set(relPath, { width, height });
@@ -389,7 +396,42 @@ function init() {
       }
     },
   });
-
+  const filterWorkspace = createFilterWorkspaceController({
+    photoList,
+    getCurrentPath: () => getCurrentPhotoPath(),
+    setVisiblePhotos: (photos, activePath) => {
+      state.photos = photos;
+      state.photoIndexByPath = new Map(
+        photos.map((photo, index) => [photo.relPath, index]),
+      );
+      state.currentPhotoIndex = activePath
+        ? (state.photoIndexByPath.get(activePath) ?? -1)
+        : photos.length > 0
+          ? 0
+          : -1;
+    },
+    setCurrentPath: (activePath) => {
+      state.currentPhotoIndex = activePath
+        ? (state.photoIndexByPath.get(activePath) ?? -1)
+        : state.photos.length > 0
+          ? 0
+          : -1;
+    },
+    updateVisiblePhoto: (updatedPhoto) => {
+      const index = state.photoIndexByPath.get(updatedPhoto.relPath);
+      if (index !== undefined) state.photos[index] = updatedPhoto;
+    },
+    getRootName: () => state.rootName,
+    getEmptyMessage: () => getEmptyPhotoMessage(),
+    isWorkspaceActive: () => state.screen === 'workspace',
+    stripGrid,
+    thumbnails,
+    filterChipEl: el.contextFilterChip,
+    gridEmptyClearBtnEl: el.gridEmptyClearBtn,
+    ratingSummary,
+    session,
+    onShowCurrent: () => showCurrentPhoto(),
+  });
   const fileTree = createFileTree({
     scrollEl: el.fileTreeScroll,
     spacerEl: el.fileTreeSpacer,
@@ -399,7 +441,6 @@ function init() {
     onOpenPhoto: (relPath) => openPhotoInSingleView(relPath),
     onToggleFolder: (folderPath) => toggleFolder(folderPath),
   });
-
   function focusActiveView() {
     if (state.view === VIEWS.SINGLE) {
       viewer.focusStage();
@@ -409,7 +450,6 @@ function init() {
       fileTree.focus();
     }
   }
-
   function getActivePhoto() {
     if (state.view === VIEWS.SINGLE || state.view === VIEWS.GRID) {
       return state.photos[state.currentPhotoIndex] ?? null;
@@ -419,7 +459,6 @@ function init() {
     }
     return null;
   }
-
   function canEditActivePhoto() {
     return (
       state.screen === 'workspace' &&
@@ -427,24 +466,26 @@ function init() {
       getActivePhoto() !== null
     );
   }
-
   function renderStatusSnapshot(snapshot) {
     statusUI.renderStatus(snapshot.statusInfo, snapshot.details);
   }
-
   function applyEditStatus(result) {
     renderStatusSnapshot(result.statusSnapshot);
     if (result.crossedWarningThreshold) {
       showUnexportedThresholdBanner();
     }
   }
-
   function showOpenResultBanner(openResult) {
     const bannerOptions = getOpenResultBannerOptions(openResult, {
       hasPhotos: state.photos.length > 0,
       onExport: () => handleExport(),
       onJumpToFirstUnrated: () => {
-        const idx = session.getFirstUnratedIndex(state.photos);
+        const idx = findUnratedPhotoIndex(
+          state.photos,
+          photoList.getRatingsByPath(),
+          -1,
+          1,
+        );
         if (idx >= 0) goToPhotoIndex(idx);
       },
       onJumpToFirst: () => goToPhotoIndex(0),
@@ -453,7 +494,6 @@ function init() {
       statusUI.showBanner(bannerOptions);
     }
   }
-
   function setScreen(nextScreen) {
     state.screen = nextScreen;
     screens.applyScreen(nextScreen);
@@ -462,12 +502,10 @@ function init() {
       statusUI.closePopover();
     }
   }
-
   function showCountedLoading() {
     screens.showCountedLoading();
     setScreen('loading');
   }
-
   function showIndeterminateLoading() {
     screens.showIndeterminateLoading();
     setScreen('loading');
@@ -483,6 +521,10 @@ function init() {
     return state.entries.length === 0
       ? GRID_EMPTY_NO_FILES_MESSAGE
       : GRID_EMPTY_NO_PHOTOS_MESSAGE;
+  }
+
+  function getCurrentPhotoPath() {
+    return state.photos[state.currentPhotoIndex]?.relPath ?? null;
   }
 
   function showPhotoContext(photo) {
@@ -509,8 +551,9 @@ function init() {
 
   function showCurrentPhoto() {
     if (state.photos.length === 0) {
-      const message = getEmptyPhotoMessage();
-      viewer.showEmpty(message);
+      const hasFilter = Boolean(photoList.getViewState().filter);
+      const message = hasFilter ? FILTER_EMPTY_MESSAGE : getEmptyPhotoMessage();
+      viewer.showEmpty(message, { clearFilter: hasFilter });
       updateContextFolderPath('');
       panel.showEmpty(message);
       return;
@@ -526,7 +569,6 @@ function init() {
   function goToPhotoIndex(nextIndex) {
     if (state.photos.length === 0) return;
     panel.flushNote();
-
     const clamped = Math.max(0, Math.min(state.photos.length - 1, nextIndex));
     if (
       clamped === state.currentPhotoIndex &&
@@ -535,18 +577,23 @@ function init() {
       return;
     }
 
+    const fromPath = getCurrentPhotoPath();
+    const requestedPath = state.photos[clamped]?.relPath ?? null;
     if (clamped !== state.currentPhotoIndex) {
       state.lastDirection = clamped > state.currentPhotoIndex ? 1 : -1;
     }
-    state.currentPhotoIndex = clamped;
-    const photo = state.photos[clamped];
+    const refreshed = photoList.onNavigate(fromPath, requestedPath);
+    filterWorkspace.sync(refreshed, requestedPath);
+    const currentIndex = state.currentPhotoIndex;
+    if (currentIndex < 0) return;
+    const photo = state.photos[currentIndex];
     session.updateLastPath(photo.relPath);
 
     if (state.view === VIEWS.SINGLE) {
       showCurrentPhoto();
-      stripGrid.setCurrentIndex(clamped);
+      stripGrid.setCurrentIndex(currentIndex);
     } else if (state.view === VIEWS.GRID) {
-      stripGrid.setCurrentIndex(clamped);
+      stripGrid.setCurrentIndex(currentIndex);
       showPhotoContext(photo);
     } else {
       syncTreeToPhoto(photo.relPath);
@@ -554,52 +601,18 @@ function init() {
     }
 
     thumbnails.updateContext({
-      anchorIndex: clamped,
+      anchorIndex: currentIndex,
       direction: state.lastDirection,
     });
   }
 
   function goToAdjacentFolder(direction) {
-    if (state.photos.length === 0 || state.currentPhotoIndex < 0) return;
-    const currentFolder = getFolderPath(
-      state.photos[state.currentPhotoIndex].relPath,
+    const target = findAdjacentFolderIndex(
+      state.photos,
+      state.currentPhotoIndex,
+      direction,
     );
-
-    if (direction > 0) {
-      for (
-        let index = state.currentPhotoIndex + 1;
-        index < state.photos.length;
-        index += 1
-      ) {
-        if (getFolderPath(state.photos[index].relPath) !== currentFolder) {
-          goToPhotoIndex(index);
-          return;
-        }
-      }
-      return;
-    }
-
-    let previousFolderIndex = -1;
-    for (let index = state.currentPhotoIndex - 1; index >= 0; index -= 1) {
-      if (getFolderPath(state.photos[index].relPath) !== currentFolder) {
-        previousFolderIndex = index;
-        break;
-      }
-    }
-    if (previousFolderIndex < 0) return;
-
-    const targetFolder = getFolderPath(
-      state.photos[previousFolderIndex].relPath,
-    );
-    let firstInTargetFolder = previousFolderIndex;
-    while (
-      firstInTargetFolder > 0 &&
-      getFolderPath(state.photos[firstInTargetFolder - 1].relPath) ===
-        targetFolder
-    ) {
-      firstInTargetFolder -= 1;
-    }
-    goToPhotoIndex(firstInTargetFolder);
+    if (target >= 0) goToPhotoIndex(target);
   }
 
   function syncTreeToPhoto(relPath) {
@@ -627,6 +640,10 @@ function init() {
     }
 
     if (row.kind === FILE_TREE_ROW_KINDS.PHOTO) {
+      if (!state.photoIndexByPath.has(row.relPath)) {
+        const result = photoList.retainPath(row.relPath);
+        filterWorkspace.sync(result, row.relPath);
+      }
       const idx = state.photoIndexByPath.get(row.relPath);
       if (idx !== undefined) {
         if (idx !== state.currentPhotoIndex) {
@@ -740,6 +757,9 @@ function init() {
     if (!photo || session.isReadOnly()) return;
 
     const result = session.updateRating(photo, rating);
+    const visibleResult = photoList.onRatingChanged(photo.relPath);
+    filterWorkspace.sync(visibleResult, photo.relPath);
+    viewer.updateCaptionOutside(getActivePhoto()?.outOfFilter);
     panel.updatePhotoReview(
       photo.relPath,
       session.getPhotoReview(photo.relPath),
@@ -747,7 +767,6 @@ function init() {
         readOnly: session.isReadOnly(),
       },
     );
-    stripGrid.updateTile(photo.relPath);
     applyEditStatus(result);
   }
 
@@ -827,12 +846,12 @@ function init() {
 
   async function loadDirectoryResult(result) {
     const token = ++state.openToken;
-    const photos = sortPhotos(result.entries, null, {
+    const allPhotos = sortPhotos(result.entries, null, {
       field: SORT_FIELDS.PATH,
       order: SORT_ORDERS.ASC,
     });
 
-    const openResult = await session.openFolder(result, photos, {
+    const openResult = await session.openFolder(result, allPhotos, {
       askUnreadableSidecar: ({ message, canWriteSidecar }) =>
         statusUI.openDialog(
           getUnreadableSidecarDialogOptions({ message, canWriteSidecar }),
@@ -870,16 +889,18 @@ function init() {
 
     state.rootName = result.rootName;
     state.entries = entries;
-    state.photos = photos;
-    state.photoIndexByPath = new Map(
-      state.photos.map((photo, index) => [photo.relPath, index]),
+    const initialPath = allPhotos[openResult.initialIndex]?.relPath ?? null;
+    const selectedResult = photoList.open(
+      allPhotos,
+      session.getViewState(),
+      initialPath,
     );
+    filterWorkspace.sync(selectedResult, selectedResult.activePath);
     state.fileTree = buildFileTree(state.entries);
     state.collapsedFolders = new Set();
     state.treeRows = flattenFileTree(state.fileTree, state.collapsedFolders);
     state.decodedResolutions.clear();
     state.selectedTreeRow = null;
-    state.currentPhotoIndex = openResult.initialIndex;
     state.lastDirection = 1;
 
     el.topbarFolderName.textContent = state.rootName;
@@ -902,7 +923,7 @@ function init() {
     const initialAnchor = Math.max(0, state.currentPhotoIndex);
     thumbnails.startSession({
       albumId: session.getAlbumId(),
-      photos: state.photos,
+      photos: photoList.getAllPhotos(),
       context: {
         anchorIndex: initialAnchor,
         direction: 1,
@@ -911,14 +932,13 @@ function init() {
       },
     });
 
-    stripGrid.setPhotos({
-      photos: state.photos,
-      rootName: state.rootName,
-      currentIndex: state.currentPhotoIndex,
-      emptyMessage: getEmptyPhotoMessage(),
-    });
+    filterWorkspace.sync(selectedResult, selectedResult.activePath);
 
-    if (state.entries.length > 0 && state.photos.length === 0) {
+    if (
+      state.entries.length > 0 &&
+      state.photos.length === 0 &&
+      !photoList.getViewState().filter
+    ) {
       setView(VIEWS.FILES, { focusContent: true });
     } else {
       setView(VIEWS.SINGLE, { focusContent: true });
@@ -983,6 +1003,7 @@ function init() {
     state.rootName = '';
     state.entries = [];
     state.photos = [];
+    photoList.open([], null);
     state.photoIndexByPath.clear();
     state.fileTree = null;
     state.treeRows = [];
@@ -1129,6 +1150,9 @@ function init() {
     setView(VIEWS.FILES, { focusContent: fromPointer });
   });
 
+  el.contextFilterChip.addEventListener('click', () => filterWorkspace.clear());
+  el.gridEmptyClearBtn.addEventListener('click', () => filterWorkspace.clear());
+
   bindDropZone({
     dropZoneEl: el.dropZone,
     onDrop: (dataTransfer) => {
@@ -1180,6 +1204,27 @@ function init() {
     onLastPhoto: () => goToPhotoIndex(state.photos.length - 1),
     onPrevFolder: () => goToAdjacentFolder(-1),
     onNextFolder: () => goToAdjacentFolder(1),
+    onNextUnrated: () => {
+      const target = findUnratedPhotoIndex(
+        state.photos,
+        photoList.getRatingsByPath(),
+        state.currentPhotoIndex,
+        1,
+      );
+      if (target >= 0) goToPhotoIndex(target);
+    },
+    onPrevUnrated: () => {
+      const target = findUnratedPhotoIndex(
+        state.photos,
+        photoList.getRatingsByPath(),
+        state.currentPhotoIndex,
+        -1,
+      );
+      if (target >= 0) goToPhotoIndex(target);
+    },
+    onFilterRating: (rating) => filterWorkspace.toggle(rating),
+    onToggleFilterMode: () => filterWorkspace.toggleMode(),
+    onClearFilter: () => filterWorkspace.clear(),
     onToggleGridView: () =>
       setView(state.view === VIEWS.GRID ? VIEWS.SINGLE : VIEWS.GRID, {
         focusContent: true,
