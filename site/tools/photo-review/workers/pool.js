@@ -69,6 +69,8 @@ export function createThumbnailWorkerPool({ resolveFile, onTaskResult } = {}) {
         task: finishedTask,
         ok: Boolean(data.ok && data.blob),
         blob: data.ok ? (data.blob ?? null) : null,
+        width: data.ok ? (data.width ?? null) : null,
+        height: data.ok ? (data.height ?? null) : null,
         reason: data.ok ? '' : (data.reason ?? 'Thumbnail generation failed.'),
       });
 

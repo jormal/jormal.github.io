@@ -2,7 +2,7 @@ import { getThumbnailAlbumKeyRange } from '../core/keys.js';
 import { countRatedEntries } from '../core/session.js';
 
 const DB_NAME = 'photo-review-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const ALBUMS_STORE = 'albums';
 const PROVISIONAL_KEYS_STORE = 'provisionalKeys';
 const THUMBS_STORE = 'thumbs';
@@ -238,7 +238,7 @@ export async function getCachedThumbnailKeys(albumId) {
   }
 }
 
-export async function getThumbnailBlob(cacheKey) {
+export async function getThumbnailRecord(cacheKey) {
   if (typeof cacheKey !== 'string' || cacheKey.length === 0) {
     return null;
   }
@@ -247,13 +247,23 @@ export async function getThumbnailBlob(cacheKey) {
     const result = await runTransaction(THUMBS_STORE, 'readonly', (store) =>
       store.get(cacheKey),
     );
-    return result instanceof Blob ? result : null;
+    if (result instanceof Blob) {
+      return { blob: result, width: null, height: null };
+    }
+    if (result?.blob instanceof Blob) {
+      return {
+        blob: result.blob,
+        width: Number.isFinite(result.width) ? result.width : null,
+        height: Number.isFinite(result.height) ? result.height : null,
+      };
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-export async function putThumbnailBlob(cacheKey, blob) {
+export async function putThumbnailBlob(cacheKey, blob, dimensions = {}) {
   if (
     typeof cacheKey !== 'string' ||
     cacheKey.length === 0 ||
@@ -264,7 +274,14 @@ export async function putThumbnailBlob(cacheKey, blob) {
 
   try {
     await runTransaction(THUMBS_STORE, 'readwrite', (store) =>
-      store.put(blob, cacheKey),
+      store.put(
+        {
+          blob,
+          width: Number.isFinite(dimensions.width) ? dimensions.width : null,
+          height: Number.isFinite(dimensions.height) ? dimensions.height : null,
+        },
+        cacheKey,
+      ),
     );
     return true;
   } catch {

@@ -8,6 +8,8 @@ export const VIRTUAL_OVERSCAN_SCREENS = 1;
 export const MIN_OBJECT_URL_LIMIT = 600;
 export const OBJECT_URL_SCREEN_MULTIPLIER = 5;
 export const MAX_ZOOM_SCALE = 4;
+const ZOOM_STEPS = Object.freeze([0.5, 2 / 3, 1, 1.5, 2, 3, 4]);
+const SCALE_COMPARISON_EPSILON = 0.0001;
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -277,7 +279,7 @@ export function getFitScale(
       'Image and viewport dimensions must be positive numbers.',
     );
   }
-  return Math.min(viewportWidth / imageWidth, viewportHeight / imageHeight);
+  return Math.min(1, viewportWidth / imageWidth, viewportHeight / imageHeight);
 }
 
 export function getZoomBounds({
@@ -295,6 +297,84 @@ export function getZoomBounds({
   );
   const minScale = Math.min(fitScale, maxScale);
   return { fitScale, minScale, maxScale };
+}
+
+export function isAtScale(scale, targetScale) {
+  return (
+    Number.isFinite(scale) &&
+    Number.isFinite(targetScale) &&
+    Math.abs(scale - targetScale) < SCALE_COMPARISON_EPSILON
+  );
+}
+
+export function isAtFitScale(scale, fitScale) {
+  return isAtScale(scale, fitScale);
+}
+
+export function getZoomStep({ scale, fitScale, direction }) {
+  if (!Number.isFinite(scale) || !Number.isFinite(fitScale)) return fitScale;
+  if (direction !== 1 && direction !== -1) return scale;
+
+  const steps = [...new Set([fitScale, ...ZOOM_STEPS])]
+    .filter((step) => step >= fitScale && step <= MAX_ZOOM_SCALE)
+    .sort((left, right) => left - right);
+
+  if (direction > 0) {
+    return (
+      steps.find((step) => step > scale + Number.EPSILON) ?? MAX_ZOOM_SCALE
+    );
+  }
+  return (
+    [...steps].reverse().find((step) => step < scale - Number.EPSILON) ??
+    fitScale
+  );
+}
+
+export function shouldSetFitIntentOnZoomStep({
+  nextScale,
+  fitScale,
+  direction,
+}) {
+  return direction === -1 && isAtFitScale(nextScale, fitScale);
+}
+
+export function zoomViewportAtPoint({
+  scale,
+  panX = 0,
+  panY = 0,
+  nextScale,
+  pointX,
+  pointY,
+  imageWidth,
+  imageHeight,
+  viewportWidth,
+  viewportHeight,
+  maxScale = MAX_ZOOM_SCALE,
+}) {
+  const clampedNext = clampViewportTransform({
+    scale: nextScale,
+    panX: 0,
+    panY: 0,
+    imageWidth,
+    imageHeight,
+    viewportWidth,
+    viewportHeight,
+    maxScale,
+  }).scale;
+  const centerX = viewportWidth / 2;
+  const centerY = viewportHeight / 2;
+  const ratio = clampedNext / scale;
+
+  return clampViewportTransform({
+    scale: clampedNext,
+    panX: panX * ratio + (pointX - centerX) * (1 - ratio),
+    panY: panY * ratio + (pointY - centerY) * (1 - ratio),
+    imageWidth,
+    imageHeight,
+    viewportWidth,
+    viewportHeight,
+    maxScale,
+  });
 }
 
 export function clampViewportTransform({
@@ -348,7 +428,7 @@ export function getNormalizedCenter({
   return { x, y };
 }
 
-export function panFromNormalizedCenter({
+function panFromNormalizedCenter({
   normalizedCenter,
   scale,
   imageWidth,
@@ -357,6 +437,57 @@ export function panFromNormalizedCenter({
   return {
     panX: normalizeZero((0.5 - normalizedCenter.x) * imageWidth * scale),
     panY: normalizeZero((0.5 - normalizedCenter.y) * imageHeight * scale),
+  };
+}
+
+export function restoreViewportFromNormalizedCenter({
+  scale,
+  isFit = false,
+  normalizedCenter = { x: 0.5, y: 0.5 },
+  nextImageWidth,
+  nextImageHeight,
+  viewportWidth,
+  viewportHeight,
+  maxScale = MAX_ZOOM_SCALE,
+}) {
+  const { fitScale: nextFitScale, minScale: nextMinScale } = getZoomBounds({
+    imageWidth: nextImageWidth,
+    imageHeight: nextImageHeight,
+    viewportWidth,
+    viewportHeight,
+    maxScale,
+  });
+
+  const targetScale = isFit
+    ? nextFitScale
+    : clamp(scale, nextMinScale, maxScale);
+  const rawPan = panFromNormalizedCenter({
+    normalizedCenter,
+    scale: targetScale,
+    imageWidth: nextImageWidth,
+    imageHeight: nextImageHeight,
+  });
+  const clamped = clampViewportTransform({
+    scale: targetScale,
+    panX: rawPan.panX,
+    panY: rawPan.panY,
+    imageWidth: nextImageWidth,
+    imageHeight: nextImageHeight,
+    viewportWidth,
+    viewportHeight,
+    maxScale,
+  });
+
+  return {
+    ...clamped,
+    isFit,
+    normalizedCenter: getNormalizedCenter({
+      scale: clamped.scale,
+      panX: clamped.panX,
+      panY: clamped.panY,
+      imageWidth: nextImageWidth,
+      imageHeight: nextImageHeight,
+    }),
   };
 }
 
@@ -380,44 +511,14 @@ export function preserveViewportOnPhotoChange({
     imageWidth: prevImageWidth,
     imageHeight: prevImageHeight,
   });
-
-  const { fitScale: nextFitScale, minScale: nextMinScale } = getZoomBounds({
-    imageWidth: nextImageWidth,
-    imageHeight: nextImageHeight,
-    viewportWidth,
-    viewportHeight,
-    maxScale,
-  });
-
-  const targetScale = isFit
-    ? nextFitScale
-    : clamp(scale, nextMinScale, maxScale);
-  const rawPan = panFromNormalizedCenter({
+  return restoreViewportFromNormalizedCenter({
+    scale,
+    isFit,
     normalizedCenter,
-    scale: targetScale,
-    imageWidth: nextImageWidth,
-    imageHeight: nextImageHeight,
-  });
-
-  const clamped = clampViewportTransform({
-    scale: targetScale,
-    panX: rawPan.panX,
-    panY: rawPan.panY,
-    imageWidth: nextImageWidth,
-    imageHeight: nextImageHeight,
+    nextImageWidth,
+    nextImageHeight,
     viewportWidth,
     viewportHeight,
     maxScale,
   });
-
-  return {
-    ...clamped,
-    normalizedCenter: getNormalizedCenter({
-      scale: clamped.scale,
-      panX: clamped.panX,
-      panY: clamped.panY,
-      imageWidth: nextImageWidth,
-      imageHeight: nextImageHeight,
-    }),
-  };
 }

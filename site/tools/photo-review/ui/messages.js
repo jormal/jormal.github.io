@@ -9,6 +9,13 @@ import { formatNumber, formatTimeHourMinute } from './format.js';
 export const GRID_EMPTY_NO_FILES_MESSAGE = '이 폴더에는 파일이 없습니다.';
 export const GRID_EMPTY_NO_PHOTOS_MESSAGE =
   '이 폴더에는 지원하는 사진 파일이 없습니다.';
+export const VIEWER_EMPTY_FOLDER_MESSAGE = '이 폴더에는 파일이 없습니다.';
+export const CLEAR_FILTER_BUTTON_LABEL = '필터 해제';
+export const OPEN_OTHER_FOLDER_BUTTON_LABEL = '다른 폴더 선택';
+export const HEIC_DECODE_FAILURE_MESSAGE =
+  '이 브라우저는 HEIC 형식을 직접 표시할 수 없습니다. 현재는 Safari 17 이상에서만 볼 수 있습니다.';
+export const DECODE_FAILURE_MESSAGE =
+  '사진을 디코딩할 수 없습니다. 파일이 손상되었거나 브라우저가 지원하지 않는 형식일 수 있습니다.';
 export const SIDECAR_CREATED_BANNER_MESSAGE = `이 폴더에 ${SIDECAR_FILENAME}을 만들었습니다. 별점과 메모가 이 파일에 저장됩니다.`;
 const STORAGE_ERROR_BANNER_MESSAGE =
   '이 브라우저에 저장하지 못했습니다. 내보내기로 파일에 남겨 주세요.';
@@ -349,6 +356,18 @@ export function formatFilterChipAriaLabel(label) {
 }
 
 export const FILTER_EMPTY_MESSAGE = '조건에 맞는 사진이 없습니다';
+export const ORIGINAL_LOADING_MESSAGE = '원본 불러오는 중…';
+
+export function getPhotoDecodeFailureMessage(extension) {
+  return extension === 'heic' || extension === 'heif'
+    ? HEIC_DECODE_FAILURE_MESSAGE
+    : DECODE_FAILURE_MESSAGE;
+}
+
+export function formatZoomLabel(scale, isFit) {
+  const percentage = `${Math.round(scale * 100)}%`;
+  return isFit ? `맞춤 ${percentage}` : percentage;
+}
 
 export function formatTileAriaLabel({ name, rating, hasNote = false }) {
   const parts = [name];

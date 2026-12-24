@@ -73,10 +73,19 @@ import {
   getGridVisibleRange,
   getHorizontalVisibleRange,
   getNormalizedCenter,
+  isAtScale,
+  restoreViewportFromNormalizedCenter,
   getVerticalVisibleRange,
   hasFolderBoundaryBefore,
+  getZoomStep,
   preserveViewportOnPhotoChange,
+  shouldSetFitIntentOnZoomStep,
+  zoomViewportAtPoint,
 } from '../site/tools/photo-review/core/viewport.js';
+import {
+  LARGE_PHOTO_PIXELS,
+  selectOriginalPaths,
+} from '../site/tools/photo-review/core/originals.js';
 import {
   THUMBNAIL_JPEG_QUALITY,
   THUMBNAIL_MAX_EDGE,
@@ -1575,6 +1584,103 @@ test('viewport: preserves normalized center when switching to a photo with a dif
   });
   assert.equal(narrow.panX, -100);
   assert.equal(narrow.panY, 1000);
+});
+
+test('viewport: does not upscale fit size and zoom steps preserve a cursor point', () => {
+  assert.equal(getFitScale(320, 240, 1000, 800), 1);
+  assert.equal(getZoomStep({ scale: 0.25, fitScale: 0.25, direction: 1 }), 0.5);
+  assert.equal(getZoomStep({ scale: 1, fitScale: 0.25, direction: -1 }), 2 / 3);
+
+  const zoomed = zoomViewportAtPoint({
+    scale: 1,
+    panX: 0,
+    panY: 0,
+    nextScale: 2,
+    pointX: 750,
+    pointY: 500,
+    imageWidth: 2000,
+    imageHeight: 1600,
+    viewportWidth: 1000,
+    viewportHeight: 800,
+  });
+  assert.equal(zoomed.panX, -250);
+  assert.equal(zoomed.panY, -100);
+});
+
+test('viewport: keeps 100% intent through a small photo and sets fit intent only when zooming out to fit', () => {
+  const zoomIntent = {
+    scale: 1,
+    isFit: false,
+    normalizedCenter: { x: 0.75, y: 0.25 },
+  };
+  const smallPhoto = restoreViewportFromNormalizedCenter({
+    ...zoomIntent,
+    nextImageWidth: 300,
+    nextImageHeight: 300,
+    viewportWidth: 1000,
+    viewportHeight: 800,
+  });
+  assert.equal(smallPhoto.scale, 1);
+  assert.equal(smallPhoto.isFit, false);
+
+  const nextLargePhoto = restoreViewportFromNormalizedCenter({
+    ...zoomIntent,
+    nextImageWidth: 3000,
+    nextImageHeight: 2000,
+    viewportWidth: 1000,
+    viewportHeight: 800,
+  });
+  assert.equal(nextLargePhoto.scale, 1);
+  assert.equal(nextLargePhoto.isFit, false);
+  assert.deepEqual(
+    nextLargePhoto.normalizedCenter,
+    zoomIntent.normalizedCenter,
+  );
+
+  assert.equal(
+    shouldSetFitIntentOnZoomStep({
+      nextScale: 1 / 3,
+      fitScale: 1 / 3,
+      direction: -1,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSetFitIntentOnZoomStep({
+      nextScale: 1,
+      fitScale: 1,
+      direction: 1,
+    }),
+    false,
+  );
+  assert.equal(isAtScale(1.00009, 1), true);
+  assert.equal(isAtScale(1.001, 1), false);
+});
+
+test('originals: returns retained paths and a directional predecode target', () => {
+  const photos = ['a', 'b', 'c', 'd'].map((relPath) => ({ relPath }));
+  assert.deepEqual(
+    selectOriginalPaths({ photos, currentIndex: 1, direction: 1 }),
+    { retainedPaths: ['b', 'c', 'a'], predecodePath: 'c' },
+  );
+  assert.deepEqual(
+    selectOriginalPaths({ photos, currentIndex: 2, direction: -1 }),
+    { retainedPaths: ['c', 'b', 'd'], predecodePath: 'b' },
+  );
+  assert.deepEqual(
+    selectOriginalPaths({ photos, currentIndex: 3, direction: 1 }),
+    { retainedPaths: ['d', 'c'], predecodePath: null },
+  );
+  assert.equal(LARGE_PHOTO_PIXELS, 40_000_000);
+  assert.deepEqual(
+    selectOriginalPaths({
+      photos,
+      currentIndex: 1,
+      direction: 1,
+      dimensionsByPath: new Map([['c', { width: 8000, height: 5000 }]]),
+    }),
+    { retainedPaths: ['b', 'c'], predecodePath: 'c' },
+  );
 });
 
 // ============================================================================

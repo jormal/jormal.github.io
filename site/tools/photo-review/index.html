@@ -431,26 +431,42 @@
                 </button>
 
                 <div class="pr-stage-media">
-                  <img id="stage-img" class="pr-stage-img" alt="" hidden />
+                  <div
+                    id="stage-media-viewport"
+                    class="pr-stage-media-viewport"
+                  >
+                    <img id="stage-img" class="pr-stage-img" alt="" hidden />
 
-                  <div id="stage-error-card" class="pr-stage-card" hidden>
-                    <span
-                      id="stage-error-kind"
-                      class="pr-stage-card-kind"
-                    ></span>
-                    <p id="stage-error-name" class="pr-stage-card-name"></p>
-                    <p id="stage-error-reason" class="pr-stage-card-reason"></p>
-                  </div>
+                    <div id="stage-error-card" class="pr-stage-card" hidden>
+                      <span
+                        id="stage-error-kind"
+                        class="pr-stage-card-kind"
+                      ></span>
+                      <p id="stage-error-name" class="pr-stage-card-name"></p>
+                      <p
+                        id="stage-error-reason"
+                        class="pr-stage-card-reason"
+                      ></p>
+                    </div>
 
-                  <div id="stage-empty-card" class="pr-stage-card" hidden>
-                    <p id="stage-empty-message" class="pr-stage-card-reason">
-                      이 폴더에는 파일이 없습니다.
-                    </p>
-                    <button type="button" id="empty-open-btn" class="pr-btn">
-                      다른 폴더 선택
-                    </button>
+                    <div id="stage-empty-card" class="pr-stage-card" hidden>
+                      <p id="stage-empty-message" class="pr-stage-card-reason">
+                        이 폴더에는 파일이 없습니다.
+                      </p>
+                      <button type="button" id="empty-open-btn" class="pr-btn">
+                        다른 폴더 선택
+                      </button>
+                    </div>
                   </div>
                 </div>
+
+                <p
+                  id="stage-original-loading"
+                  class="pr-stage-original-loading"
+                  hidden
+                >
+                  원본 불러오는 중…
+                </p>
 
                 <button
                   type="button"
@@ -477,6 +493,40 @@
                   >
                     필터 밖
                   </span>
+                </div>
+
+                <div
+                  id="stage-zoom-controls"
+                  class="pr-stage-zoom-controls"
+                  role="group"
+                  aria-label="사진 확대와 축소"
+                  hidden
+                >
+                  <button type="button" id="stage-zoom-out" aria-label="축소">
+                    −
+                  </button>
+                  <span
+                    id="stage-zoom-label"
+                    class="pr-stage-zoom-label"
+                    aria-live="polite"
+                  ></span>
+                  <button type="button" id="stage-zoom-in" aria-label="확대">
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    id="stage-zoom-fit"
+                    aria-label="화면에 맞춤"
+                  >
+                    맞춤
+                  </button>
+                  <button
+                    type="button"
+                    id="stage-zoom-one-to-one"
+                    aria-label="원본 크기 1:1"
+                  >
+                    1:1
+                  </button>
                 </div>
               </div>
 

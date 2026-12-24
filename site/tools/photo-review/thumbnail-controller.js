@@ -10,7 +10,7 @@ import {
 } from './core/viewport.js';
 import {
   getCachedThumbnailKeys,
-  getThumbnailBlob,
+  getThumbnailRecord,
   putThumbnailBlob,
 } from './io/store.js';
 import { createThumbnailWorkerPool } from './workers/pool.js';
@@ -66,6 +66,7 @@ export function createThumbnailController({
   // Map preserves insertion order so touching a key maintains LRU order.
   let objectUrls = new Map();
   let inFlightWrites = new Map();
+  let sourceDimensions = new Map();
   let loadingFromCache = new Set();
 
   let visiblePaths = new Set();
@@ -136,9 +137,10 @@ export function createThumbnailController({
       return;
     }
 
-    const inFlightBlob = inFlightWrites.get(relPath);
-    if (inFlightBlob) {
-      storeObjectUrl(relPath, inFlightBlob);
+    const inFlightRecord = inFlightWrites.get(relPath);
+    if (inFlightRecord) {
+      storeObjectUrl(relPath, inFlightRecord.blob);
+      sourceDimensions.set(relPath, inFlightRecord);
       onThumbnailUpdated?.(relPath);
       return;
     }
@@ -153,13 +155,14 @@ export function createThumbnailController({
     }
 
     loadingFromCache.add(relPath);
-    void getThumbnailBlob(cacheKey).then((blob) => {
+    void getThumbnailRecord(cacheKey).then((record) => {
       if (activeToken !== sessionToken) return;
       loadingFromCache.delete(relPath);
 
-      if (blob) {
+      if (record) {
+        sourceDimensions.set(relPath, record);
         if (renderedPaths.has(relPath)) {
-          storeObjectUrl(relPath, blob);
+          storeObjectUrl(relPath, record.blob);
           onThumbnailUpdated?.(relPath);
         }
         return;
@@ -194,24 +197,28 @@ export function createThumbnailController({
       if (!photo || typeof photo.getFile !== 'function') return null;
       return photo.getFile();
     },
-    onTaskResult: ({ task, ok, blob }) => {
+    onTaskResult: ({ task, ok, blob, width, height }) => {
       const relPath = task.path;
       const activeToken = sessionToken;
 
       if (ok && blob) {
         failedPaths.delete(relPath);
+        sourceDimensions.set(relPath, { blob, width, height });
         if (!cachedPaths.has(relPath)) {
           generatedPaths.add(relPath);
         }
 
         const cacheKey = cacheKeyByPath.get(relPath);
         if (albumId && cacheKey) {
-          inFlightWrites.set(relPath, blob);
-          void putThumbnailBlob(cacheKey, blob).finally(() => {
-            if (activeToken === sessionToken) {
-              inFlightWrites.delete(relPath);
-            }
-          });
+          const record = { blob, width, height };
+          inFlightWrites.set(relPath, record);
+          void putThumbnailBlob(cacheKey, blob, { width, height }).finally(
+            () => {
+              if (activeToken === sessionToken) {
+                inFlightWrites.delete(relPath);
+              }
+            },
+          );
         }
 
         if (
@@ -251,6 +258,7 @@ export function createThumbnailController({
     generatedPaths.clear();
     failedPaths.clear();
     inFlightWrites.clear();
+    sourceDimensions.clear();
     loadingFromCache.clear();
     visiblePaths.clear();
     renderedPaths.clear();
@@ -364,13 +372,19 @@ export function createThumbnailController({
 
   const getThumbnailState = (relPath) => {
     if (failedPaths.has(relPath)) {
-      return { status: 'failed', url: null };
+      return { status: 'failed', url: null, width: null, height: null };
     }
     const url = objectUrls.get(relPath);
     if (url) {
-      return { status: 'ready', url };
+      const dimensions = sourceDimensions.get(relPath) ?? {};
+      return {
+        status: 'ready',
+        url,
+        width: dimensions.width ?? null,
+        height: dimensions.height ?? null,
+      };
     }
-    return { status: 'pending', url: null };
+    return { status: 'pending', url: null, width: null, height: null };
   };
 
   const markThumbnailUsed = (relPath) => {

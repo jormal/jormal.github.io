@@ -55,6 +55,13 @@ export function bindShortcuts({
   onFilterRating,
   onToggleFilterMode,
   onClearFilter,
+  onToggleZoom,
+  onZoomIn,
+  onZoomOut,
+  onPanLeft,
+  onPanRight,
+  onPanUp,
+  onPanDown,
 }) {
   const handleKeydown = (event) => {
     if (!isWorkspaceActive()) return;
@@ -204,6 +211,27 @@ export function bindShortcuts({
       case ACTIONS.CLEAR_FILTER:
         event.preventDefault();
         onClearFilter?.();
+        break;
+      case ACTIONS.TOGGLE_ZOOM:
+        if (view === VIEWS.SINGLE && onToggleZoom?.()) event.preventDefault();
+        break;
+      case ACTIONS.ZOOM_IN:
+        if (view === VIEWS.SINGLE && onZoomIn?.()) event.preventDefault();
+        break;
+      case ACTIONS.ZOOM_OUT:
+        if (view === VIEWS.SINGLE && onZoomOut?.()) event.preventDefault();
+        break;
+      case ACTIONS.PAN_LEFT:
+        if (view === VIEWS.SINGLE && onPanLeft?.()) event.preventDefault();
+        break;
+      case ACTIONS.PAN_RIGHT:
+        if (view === VIEWS.SINGLE && onPanRight?.()) event.preventDefault();
+        break;
+      case ACTIONS.PAN_UP:
+        if (view === VIEWS.SINGLE && onPanUp?.()) event.preventDefault();
+        break;
+      case ACTIONS.PAN_DOWN:
+        if (view === VIEWS.SINGLE && onPanDown?.()) event.preventDefault();
         break;
       case ACTIONS.CLOSE_MODAL:
         // Native <dialog> handles Escape via its cancel event.

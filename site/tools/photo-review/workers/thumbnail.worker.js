@@ -74,10 +74,14 @@ async function generateThumbnailBlob(file) {
     }
     ctx.drawImage(drawSource, 0, 0, canvasWidth, canvasHeight);
 
-    return await canvas.convertToBlob({
-      type: 'image/jpeg',
-      quality: THUMBNAIL_JPEG_QUALITY,
-    });
+    return {
+      blob: await canvas.convertToBlob({
+        type: 'image/jpeg',
+        quality: THUMBNAIL_JPEG_QUALITY,
+      }),
+      width: sourceBitmap.width,
+      height: sourceBitmap.height,
+    };
   } finally {
     resizedBitmap?.close();
     sourceBitmap?.close();
@@ -90,8 +94,8 @@ self.onmessage = async (event) => {
   if (id === undefined) return;
 
   try {
-    const blob = await generateThumbnailBlob(data.file);
-    self.postMessage({ id, ok: true, blob });
+    const result = await generateThumbnailBlob(data.file);
+    self.postMessage({ id, ok: true, ...result });
   } catch (error) {
     const reason =
       error instanceof Error && error.message
