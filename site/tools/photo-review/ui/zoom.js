@@ -18,7 +18,7 @@ function hasDimensions(source) {
 export function createZoom({
   stageEl,
   mediaViewportEl,
-  imgEl,
+  mediaEl,
   controlsEl,
   originalLoadingEl,
   zoomOutBtnEl,
@@ -27,6 +27,7 @@ export function createZoom({
   zoomFitBtnEl,
   zoomOneToOneBtnEl,
 }) {
+  let currentMediaEl = mediaEl;
   let displayedDimensions = null;
   let originalReady = false;
   let viewport = { scale: 1, panX: 0, panY: 0, isFit: true };
@@ -122,7 +123,7 @@ export function createZoom({
     if (!displayedDimensions) return;
     viewport = getClampedViewport(next);
     if (remember) rememberViewportIntent();
-    imgEl.style.transform = `translate3d(${viewport.panX}px, ${viewport.panY}px, 0) scale(${viewport.scale})`;
+    currentMediaEl.style.transform = `translate3d(${viewport.panX}px, ${viewport.panY}px, 0) scale(${viewport.scale})`;
     updateUi();
   };
   const setZoom = (scale, point = null, isFit = false) => {
@@ -238,7 +239,7 @@ export function createZoom({
     toggleZoom(pointFromEvent(event));
   });
   stageEl.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || event.target !== imgEl) return;
+    if (event.button !== 0 || event.target !== currentMediaEl) return;
     if (viewport.maxPanX <= 0 && viewport.maxPanY <= 0) return;
     drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     stageEl.setPointerCapture(event.pointerId);
@@ -300,6 +301,9 @@ export function createZoom({
         { remember: false },
       );
       return true;
+    },
+    setMediaElement: (nextMediaEl) => {
+      if (nextMediaEl) currentMediaEl = nextMediaEl;
     },
     clear: ({ remember = false } = {}) => {
       if (remember && originalReady) rememberViewportIntent();

@@ -1,8 +1,13 @@
-import { createThumbnailCacheKey } from './core/keys.js';
-import { TASK_KINDS, createPathIndex } from './core/queue.js';
+import { createThumbnailCacheKey, isHeicPath } from './core/keys.js';
+import {
+  MAX_CONCURRENT_HEIC,
+  TASK_KINDS,
+  createPathIndex,
+} from './core/queue.js';
 import {
   selectObjectUrlsToEvict,
   summarizeThumbnailProgress,
+  estimateWasmRemainingSeconds,
 } from './core/thumbnails.js';
 import {
   MIN_OBJECT_URL_LIMIT,
@@ -13,7 +18,6 @@ import {
   getThumbnailRecord,
   putThumbnailBlob,
 } from './io/store.js';
-import { createThumbnailWorkerPool } from './workers/pool.js';
 
 const REPRIORITIZE_DEBOUNCE_MS = 100;
 
@@ -25,8 +29,12 @@ const DEFAULT_PRIORITY_CONTEXT = Object.freeze({
 });
 
 function createThumbnailTask(path) {
-  // Native-only decoding in this stage should not consume the HEIC WASM concurrency slot.
-  return { path, kind: TASK_KINDS.THUMB, isHeic: false };
+  return {
+    path,
+    kind: TASK_KINDS.THUMB,
+    isHeicFile: isHeicPath(path),
+    usesWasm: false,
+  };
 }
 
 function createPriorityContext(
@@ -51,6 +59,7 @@ function createPriorityContext(
 export function createThumbnailController({
   onThumbnailUpdated,
   onProgressChange,
+  workerPool: pool,
 } = {}) {
   let sessionToken = 0;
   let albumId = null;
@@ -75,6 +84,11 @@ export function createThumbnailController({
 
   let priorityContext = createPriorityContext({}, pathIndex);
   let reprioritizeTimerId = null;
+  let wasmPendingPaths = new Set();
+  let wasmDurationsMs = [];
+  let wasmEstimateSeconds = null;
+  let wasmMode = false;
+  let wasmDecoderUnavailable = false;
 
   const cancelReprioritizeTimer = () => {
     if (reprioritizeTimerId !== null) {
@@ -83,15 +97,34 @@ export function createThumbnailController({
     }
   };
 
-  const emitProgress = () => {
-    onProgressChange?.(
-      summarizeThumbnailProgress({
-        total: totalPhotos,
-        generated: generatedPaths.size,
-        cached: cachedPaths.size,
-        failed: failedPaths.size,
-      }),
+  const trackPendingWasmThumbnails = () => {
+    wasmMode = true;
+    wasmPendingPaths = new Set(
+      [...photoByPath.keys()].filter(
+        (path) =>
+          isHeicPath(path) &&
+          !cachedPaths.has(path) &&
+          !generatedPaths.has(path) &&
+          !failedPaths.has(path),
+      ),
     );
+  };
+
+  const emitProgress = () => {
+    const progress = summarizeThumbnailProgress({
+      total: totalPhotos,
+      generated: generatedPaths.size,
+      cached: cachedPaths.size,
+      failed: failedPaths.size,
+    });
+    wasmEstimateSeconds = estimateWasmRemainingSeconds({
+      completedDurationsMs: wasmDurationsMs,
+      remaining: wasmPendingPaths.size,
+      concurrency: Math.min(pool.poolSize, MAX_CONCURRENT_HEIC),
+      decoderAvailable: !wasmDecoderUnavailable,
+      previousEstimateSeconds: wasmEstimateSeconds,
+    });
+    onProgressChange?.({ ...progress, wasmEstimateSeconds });
   };
 
   const revokeAllObjectUrls = () => {
@@ -149,7 +182,7 @@ export function createThumbnailController({
     if (!albumId || !cacheKey) {
       if (generatedPaths.has(relPath)) {
         generatedPaths.delete(relPath);
-        pool.enqueueOne(createThumbnailTask(relPath), priorityContext);
+        pool?.enqueue([createThumbnailTask(relPath)], priorityContext);
       }
       return;
     }
@@ -172,7 +205,7 @@ export function createThumbnailController({
       cachedPaths.delete(relPath);
       generatedPaths.delete(relPath);
       emitProgress();
-      pool.enqueueOne(createThumbnailTask(relPath), priorityContext);
+      pool?.enqueue([createThumbnailTask(relPath)], priorityContext);
     });
   };
 
@@ -191,15 +224,42 @@ export function createThumbnailController({
     }
   };
 
-  const pool = createThumbnailWorkerPool({
-    resolveFile: async (relPath) => {
-      const photo = photoByPath.get(relPath);
-      if (!photo || typeof photo.getFile !== 'function') return null;
-      return photo.getFile();
-    },
-    onTaskResult: ({ task, ok, blob, width, height }) => {
+  const removeResultListener = pool?.subscribe(
+    ({
+      task,
+      ok,
+      blob,
+      width,
+      height,
+      fallback,
+      usedWasm,
+      code,
+      durationMs,
+    }) => {
+      if (task.kind !== TASK_KINDS.THUMB) return;
       const relPath = task.path;
       const activeToken = sessionToken;
+
+      if (fallback) {
+        trackPendingWasmThumbnails();
+        emitProgress();
+        return;
+      }
+
+      if (!wasmMode && task.usesWasm) {
+        trackPendingWasmThumbnails();
+      }
+
+      if (wasmPendingPaths.has(relPath)) {
+        wasmPendingPaths.delete(relPath);
+        if (code === 'decoder-load') {
+          wasmDecoderUnavailable = true;
+          wasmPendingPaths.clear();
+        }
+        if (usedWasm && Number.isFinite(durationMs) && durationMs > 0) {
+          wasmDurationsMs = [...wasmDurationsMs, durationMs].slice(-6);
+        }
+      }
 
       if (ok && blob) {
         failedPaths.delete(relPath);
@@ -241,12 +301,11 @@ export function createThumbnailController({
 
       emitProgress();
     },
-  });
+  );
 
   const reset = () => {
     sessionToken += 1;
     cancelReprioritizeTimer();
-    pool.reset();
     revokeAllObjectUrls();
 
     albumId = null;
@@ -264,6 +323,11 @@ export function createThumbnailController({
     renderedPaths.clear();
     objectUrlLimit = MIN_OBJECT_URL_LIMIT;
     priorityContext = createPriorityContext({}, pathIndex);
+    wasmPendingPaths.clear();
+    wasmDurationsMs = [];
+    wasmEstimateSeconds = null;
+    wasmMode = false;
+    wasmDecoderUnavailable = false;
 
     emitProgress();
   };
@@ -278,7 +342,7 @@ export function createThumbnailController({
     cancelReprioritizeTimer();
     reprioritizeTimerId = setTimeout(() => {
       reprioritizeTimerId = null;
-      pool.reprioritize(priorityContext);
+      pool?.reprioritize(priorityContext);
     }, REPRIORITIZE_DEBOUNCE_MS);
   };
 
@@ -292,7 +356,7 @@ export function createThumbnailController({
     }
     pathIndex = createPathIndex(orderedPaths);
     priorityContext = createPriorityContext(priorityContext, pathIndex);
-    pool.reprioritize(priorityContext);
+    pool?.reprioritize(priorityContext);
   };
 
   const syncViewport = ({
@@ -365,7 +429,7 @@ export function createThumbnailController({
       hydrateRenderedTiles();
 
       if (missingTasks.length > 0) {
-        pool.enqueue(missingTasks, priorityContext);
+        pool?.enqueue(missingTasks, priorityContext);
       }
     })();
   };
@@ -399,9 +463,11 @@ export function createThumbnailController({
     startSession,
     updateContext,
     setPriorityOrder,
+    getPriorityContext: () => priorityContext,
     syncViewport,
     getThumbnailState,
     markThumbnailUsed,
     reset,
+    destroy: () => removeResultListener?.(),
   };
 }

@@ -71,6 +71,7 @@ export function getAppElements(root = document) {
     gridEmptyClearBtn: root.getElementById('grid-empty-clear-btn'),
     stageMediaViewport: root.getElementById('stage-media-viewport'),
     stageImg: root.getElementById('stage-img'),
+    stageCanvas: root.getElementById('stage-canvas'),
     stageErrorCard: root.getElementById('stage-error-card'),
     stageErrorKind: root.getElementById('stage-error-kind'),
     stageErrorName: root.getElementById('stage-error-name'),

@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-23
+updated: 2026-12-24
 tags: [static-site, github-pages, browser-tools]
 ---
 
@@ -41,6 +41,7 @@ tags: [static-site, github-pages, browser-tools]
 
 - [LLM 위키 개념](../../about.md)
 - [배포 페이지의 site/ 계층 이동](../decisions/2026-12-23-site-layer.md)
+- [사진 리뷰어 HEIC 디코더](../entities/photo-review-heic-decoder.md)
 
 ## 출처
 

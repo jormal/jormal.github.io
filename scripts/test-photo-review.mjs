@@ -90,6 +90,7 @@ import {
   THUMBNAIL_JPEG_QUALITY,
   THUMBNAIL_MAX_EDGE,
   computeThumbnailDimensions,
+  estimateWasmRemainingSeconds,
   selectObjectUrlsToEvict,
   summarizeThumbnailProgress,
 } from '../site/tools/photo-review/core/thumbnails.js';
@@ -103,6 +104,7 @@ import {
   MAX_POOL_SIZE,
   MIN_POOL_SIZE,
   NEARBY_SCREENS,
+  HEIC_TASK_ROUTES,
   PRIORITIES,
   TASK_KINDS,
   calculatePoolSize,
@@ -117,6 +119,10 @@ import {
   getPendingCount,
   listPendingTasks,
   reprioritizeQueue,
+  reroutePendingHeicTasks,
+  resolveHeicTaskRoute,
+  restoreTask,
+  routeHeicTasks,
 } from '../site/tools/photo-review/core/queue.js';
 import {
   READ_ONLY_REASONS,
@@ -2206,17 +2212,17 @@ test('queue: dequeues P0 through P3 in priority order with distance and directio
   };
 
   const batchTasks = [
-    { path: 'p25.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P3 far forward (dist 15)
-    { path: 'p2.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P3 backward (dist 8)
-    { path: 'p18.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P3 forward (dist 8)
-    { path: 'p8.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P2 backward (dist 2)
-    { path: 'p13.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P2 forward (dist 3)
-    { path: 'p12.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P2 forward (dist 2)
-    { path: 'p11.heic', kind: TASK_KINDS.FULL, isHeic: true }, // P2 next-in-direction full
-    { path: 'p9.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P1 backward (dist 1)
-    { path: 'p11.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P1 forward (dist 1)
-    { path: 'p10.heic', kind: TASK_KINDS.THUMB, isHeic: false }, // P1 anchor (dist 0)
-    { path: 'p10.heic', kind: TASK_KINDS.FULL, isHeic: true }, // P0 anchor full
+    { path: 'p25.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P3 far forward (dist 15)
+    { path: 'p2.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P3 backward (dist 8)
+    { path: 'p18.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P3 forward (dist 8)
+    { path: 'p8.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P2 backward (dist 2)
+    { path: 'p13.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P2 forward (dist 3)
+    { path: 'p12.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P2 forward (dist 2)
+    { path: 'p11.heic', kind: TASK_KINDS.FULL, usesWasm: true }, // P2 next-in-direction full
+    { path: 'p9.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P1 backward (dist 1)
+    { path: 'p11.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P1 forward (dist 1)
+    { path: 'p10.heic', kind: TASK_KINDS.THUMB, usesWasm: false }, // P1 anchor (dist 0)
+    { path: 'p10.heic', kind: TASK_KINDS.FULL, usesWasm: true }, // P0 anchor full
   ];
 
   let state = createQueueState({ maxConcurrency: 20, maxHeicConcurrency: 20 });
@@ -2291,14 +2297,14 @@ test('queue: dequeues P0 through P3 in priority order with distance and directio
   p2State = enqueueTasks(
     p2State,
     [
-      { path: 'p11.heic', kind: TASK_KINDS.THUMB, isHeic: false },
-      { path: 'p12.heic', kind: TASK_KINDS.THUMB, isHeic: false },
+      { path: 'p11.heic', kind: TASK_KINDS.THUMB, usesWasm: false },
+      { path: 'p12.heic', kind: TASK_KINDS.THUMB, usesWasm: false },
     ],
     p2Context,
   );
   p2State = enqueueTask(
     p2State,
-    { path: 'p11.heic', kind: TASK_KINDS.FULL, isHeic: true },
+    { path: 'p11.heic', kind: TASK_KINDS.FULL, usesWasm: true },
     p2Context,
   );
 
@@ -2315,6 +2321,158 @@ test('queue: dequeues P0 through P3 in priority order with distance and directio
     '2:thumb:p11.heic',
     '2:thumb:p12.heic',
   ]);
+});
+
+test('queue: reroutes pending HEIC thumbnails after native rejection', () => {
+  const heicThumbnails = [
+    'IMG_0001.HEIC',
+    'IMG_0002.HEIC',
+    'IMG_0003.HEIC',
+  ].map((path) => ({ path, kind: TASK_KINDS.THUMB, isHeicFile: true }));
+  const jpeg = { path: 'IMG_0004.JPG', kind: TASK_KINDS.THUMB };
+  const [thumbnail, secondThumbnail] = heicThumbnails;
+  const full = {
+    path: thumbnail.path,
+    kind: TASK_KINDS.FULL,
+    isHeicFile: true,
+  };
+
+  assert.equal(resolveHeicTaskRoute(thumbnail), HEIC_TASK_ROUTES.NATIVE);
+  assert.equal(
+    resolveHeicTaskRoute(thumbnail, { nativeHeicRejected: true }),
+    HEIC_TASK_ROUTES.WASM,
+  );
+  assert.equal(resolveHeicTaskRoute(full), HEIC_TASK_ROUTES.WASM);
+  assert.equal(
+    resolveHeicTaskRoute(thumbnail, { decoderUnavailable: true }),
+    HEIC_TASK_ROUTES.REJECT,
+  );
+  assert.equal(
+    resolveHeicTaskRoute(jpeg, { decoderUnavailable: true }),
+    HEIC_TASK_ROUTES.NATIVE,
+  );
+
+  const routed = routeHeicTasks([thumbnail, jpeg], {
+    nativeHeicRejected: true,
+  });
+  assert.equal(routed.rejected.length, 0);
+  assert.deepEqual(
+    routed.accepted.map((task) => task.usesWasm),
+    [true, false],
+  );
+
+  const context = {
+    anchorIndex: 0,
+    direction: 1,
+    visibleStart: 0,
+    visibleEnd: 4,
+    indexByPath: createPathIndex([
+      ...heicThumbnails.map(({ path }) => path),
+      jpeg.path,
+    ]),
+  };
+  const state = enqueueTasks(
+    createQueueState({ maxConcurrency: 4, maxHeicConcurrency: 2 }),
+    routeHeicTasks([...heicThumbnails, jpeg]).accepted,
+    context,
+  );
+  const pendingBeforeReroute = listPendingTasks(state).map((task) => ({
+    priority: task.priority,
+    key: task.key,
+    path: task.path,
+  }));
+  const rerouted = reroutePendingHeicTasks(state, {
+    nativeHeicRejected: true,
+  });
+  assert.deepEqual(
+    listPendingTasks(rerouted.state).map((task) => ({
+      priority: task.priority,
+      key: task.key,
+      path: task.path,
+    })),
+    pendingBeforeReroute,
+  );
+  assert.deepEqual(
+    listPendingTasks(rerouted.state).map((task) => task.usesWasm),
+    [true, true, true, false],
+  );
+
+  let cappedState = rerouted.state;
+  let step = dequeueNextTask(cappedState);
+  assert.equal(step.task.path, thumbnail.path);
+  cappedState = step.state;
+  step = dequeueNextTask(cappedState);
+  assert.equal(step.task.path, secondThumbnail.path);
+  cappedState = step.state;
+  step = dequeueNextTask(cappedState);
+  assert.equal(step.task.path, jpeg.path);
+  cappedState = step.state;
+  assert.equal(dequeueNextTask(cappedState).task, null);
+
+  const decoderUnavailable = reroutePendingHeicTasks(state, {
+    decoderUnavailable: true,
+  });
+  assert.deepEqual(
+    decoderUnavailable.rejected.map((task) => task.path),
+    heicThumbnails.map(({ path }) => path),
+  );
+  assert.deepEqual(
+    listPendingTasks(decoderUnavailable.state).map((task) => task.path),
+    [jpeg.path],
+  );
+});
+
+test('queue: restores native-rejected HEIC tasks at their original priority', () => {
+  const blocker = {
+    path: 'blocker.HEIC',
+    kind: TASK_KINDS.FULL,
+    isHeicFile: true,
+  };
+  const thumbnail = {
+    path: 'IMG_0001.HEIC',
+    kind: TASK_KINDS.THUMB,
+    isHeicFile: true,
+  };
+  const context = {
+    anchorIndex: 0,
+    direction: 1,
+    visibleStart: 0,
+    visibleEnd: 1,
+    nearbyStart: 0,
+    nearbyEnd: 3,
+    indexByPath: createPathIndex([blocker.path, thumbnail.path]),
+  };
+  let state = enqueueTask(
+    createQueueState({ maxConcurrency: 4, maxHeicConcurrency: 1 }),
+    thumbnail,
+    context,
+  );
+  let step = dequeueNextTask(state);
+  const nativeTask = step.task;
+  assert.equal(nativeTask.priority, PRIORITIES.P2);
+  assert.equal(nativeTask.usesWasm, false);
+
+  state = completeTask(step.state, nativeTask);
+  const [wasmTask] = routeHeicTasks([nativeTask], {
+    nativeHeicRejected: true,
+  }).accepted;
+  state = restoreTask(state, wasmTask);
+  assert.deepEqual(listPendingTasks(state), [
+    { ...wasmTask, priority: PRIORITIES.P2 },
+  ]);
+
+  // Pending and running duplicates never re-enter the queue.
+  assert.equal(restoreTask(state, wasmTask), state);
+  step = dequeueNextTask(state);
+  assert.equal(restoreTask(step.state, wasmTask), step.state);
+
+  state = completeTask(step.state, wasmTask);
+  state = restoreTask(state, wasmTask);
+  state = enqueueTask(state, { ...blocker, usesWasm: true }, context);
+  step = dequeueNextTask(state);
+  assert.equal(step.task.path, blocker.path);
+  assert.equal(step.task.usesWasm, true);
+  assert.equal(dequeueNextTask(step.state).task, null);
 });
 
 test('queue: reprioritizes on anchor move, demotes off-screen thumbs to P3, and discards stale full tasks', () => {
@@ -2337,10 +2495,10 @@ test('queue: reprioritizes on anchor move, demotes off-screen thumbs to P3, and 
   state = enqueueTasks(
     state,
     [
-      { path: 'p2.heic', kind: TASK_KINDS.FULL, isHeic: true },
-      { path: 'p3.heic', kind: TASK_KINDS.FULL, isHeic: true },
-      { path: 'p2.heic', kind: TASK_KINDS.THUMB, isHeic: true },
-      { path: 'p15.heic', kind: TASK_KINDS.THUMB, isHeic: true },
+      { path: 'p2.heic', kind: TASK_KINDS.FULL, usesWasm: true },
+      { path: 'p3.heic', kind: TASK_KINDS.FULL, usesWasm: true },
+      { path: 'p2.heic', kind: TASK_KINDS.THUMB, usesWasm: true },
+      { path: 'p15.heic', kind: TASK_KINDS.THUMB, usesWasm: true },
     ],
     initialContext,
   );
@@ -2395,20 +2553,20 @@ test('queue: enforces HEIC concurrency cap, pool size limit, and task deduplicat
   state = enqueueTasks(
     state,
     [
-      { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true },
-      { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true }, // duplicate in batch
-      { path: 'a.heic', kind: TASK_KINDS.THUMB, isHeic: true }, // different kind allowed
-      { path: 'b.heic', kind: TASK_KINDS.THUMB, isHeic: true },
-      { path: 'c.heic', kind: TASK_KINDS.THUMB, isHeic: true },
-      { path: 'd.jpg', kind: TASK_KINDS.THUMB, isHeic: false },
-      { path: 'e.jpg', kind: TASK_KINDS.THUMB, isHeic: false },
+      { path: 'a.heic', kind: TASK_KINDS.FULL, usesWasm: true },
+      { path: 'a.heic', kind: TASK_KINDS.FULL, usesWasm: true }, // duplicate in batch
+      { path: 'a.heic', kind: TASK_KINDS.THUMB, usesWasm: true }, // different kind allowed
+      { path: 'b.heic', kind: TASK_KINDS.THUMB, usesWasm: true },
+      { path: 'c.heic', kind: TASK_KINDS.THUMB, usesWasm: true },
+      { path: 'd.jpg', kind: TASK_KINDS.THUMB, usesWasm: false },
+      { path: 'e.jpg', kind: TASK_KINDS.THUMB, usesWasm: false },
     ],
     context,
   );
   // Duplicate against pending key is ignored.
   state = enqueueTask(
     state,
-    { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true },
+    { path: 'a.heic', kind: TASK_KINDS.FULL, usesWasm: true },
     context,
   );
   assert.equal(getPendingCount(state), 6);
@@ -2421,7 +2579,7 @@ test('queue: enforces HEIC concurrency cap, pool size limit, and task deduplicat
   // Duplicate against running task is ignored.
   state = enqueueTask(
     state,
-    { path: 'a.heic', kind: TASK_KINDS.FULL, isHeic: true },
+    { path: 'a.heic', kind: TASK_KINDS.FULL, usesWasm: true },
     context,
   );
   assert.equal(getPendingCount(state), 5);
@@ -2473,7 +2631,7 @@ test('queue: enforces HEIC concurrency cap, pool size limit, and task deduplicat
     nonHeicPaths.map((path) => ({
       path,
       kind: TASK_KINDS.THUMB,
-      isHeic: false,
+      usesWasm: false,
     })),
     nonHeicContext,
   );
@@ -2507,7 +2665,7 @@ test('queue: records reprioritization elapsed time for 5,000 pending tasks', () 
   const tasks = orderedPaths.map((path) => ({
     path,
     kind: TASK_KINDS.THUMB,
-    isHeic: false,
+    usesWasm: false,
   }));
 
   const initialContext = {
@@ -3459,6 +3617,87 @@ test('thumbnails: summarizes progress as generated + cached + failed against tot
       isComplete: true,
       shouldShow: false,
     },
+  );
+});
+
+test('thumbnails: estimates remaining WASM work from recent completed samples and active concurrency without jitter', () => {
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [900],
+      remaining: 20,
+    }),
+    null,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [900, 1100, 1000],
+      remaining: 75,
+      concurrency: 2,
+    }),
+    30,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1000, 1000],
+      remaining: 136,
+      previousEstimateSeconds: 120,
+    }),
+    120,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1000, 1000],
+      remaining: 134,
+      previousEstimateSeconds: 120,
+    }),
+    120,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1000, 1000],
+      remaining: 151,
+      previousEstimateSeconds: 120,
+    }),
+    150,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1000, 1000],
+      remaining: 119,
+      previousEstimateSeconds: 150,
+    }),
+    120,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1000, 1000],
+      remaining: 136,
+    }),
+    150,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1000, 1000],
+      remaining: 0,
+    }),
+    null,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1500, 1500],
+      remaining: 3000,
+      concurrency: 2,
+    }),
+    2250,
+  );
+  assert.equal(
+    estimateWasmRemainingSeconds({
+      completedDurationsMs: [1500, 1500],
+      remaining: 3000,
+      concurrency: 2,
+      decoderAvailable: false,
+    }),
+    null,
   );
 });
 

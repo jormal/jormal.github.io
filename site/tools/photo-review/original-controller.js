@@ -1,10 +1,23 @@
+import { isHeicPath } from './core/keys.js';
 import { selectOriginalPaths } from './core/originals.js';
+import { TASK_KINDS } from './core/queue.js';
 
-export function createOriginalController({ onReady, onFailed } = {}) {
+function releaseRecord(record) {
+  if (record?.bitmap) record.bitmap.close();
+  if (record?.url) URL.revokeObjectURL(record.url);
+}
+
+export function createOriginalController({
+  onReady,
+  onFailed,
+  workerPool,
+  getPriorityContext,
+} = {}) {
   let generation = 0;
   let context = { photos: [], currentIndex: -1, direction: 1 };
   const records = new Map();
   const pending = new Map();
+  const wasmRequests = new Map();
 
   const dimensionsByPath = () =>
     new Map(
@@ -13,7 +26,11 @@ export function createOriginalController({ onReady, onFailed } = {}) {
         { width: record.width, height: record.height },
       ]),
     );
-
+  const isRetained = (relPath) =>
+    selectOriginalPaths({
+      ...context,
+      dimensionsByPath: dimensionsByPath(),
+    }).retainedPaths.includes(relPath);
   const releaseUnused = () => {
     const { retainedPaths } = selectOriginalPaths({
       ...context,
@@ -22,19 +39,71 @@ export function createOriginalController({ onReady, onFailed } = {}) {
     const retained = new Set(retainedPaths);
     for (const [path, record] of records) {
       if (retained.has(path)) continue;
-      URL.revokeObjectURL(record.url);
+      releaseRecord(record);
       records.delete(path);
     }
   };
-
   const get = (relPath) => records.get(relPath) ?? null;
+
+  const finishWasmRequest = (result) => {
+    if (result.task?.kind !== TASK_KINDS.FULL) return;
+    const request = wasmRequests.get(result.task.path);
+    if (!request) {
+      result.bitmap?.close();
+      return;
+    }
+    wasmRequests.delete(result.task.path);
+    if (
+      result.cancelled ||
+      request.generation !== generation ||
+      !isRetained(result.task.path)
+    ) {
+      result.bitmap?.close();
+      request.resolve(null);
+      return;
+    }
+    if (!result.ok || !result.bitmap) {
+      if (request.notify) onFailed?.(result.task.path, result.code);
+      request.resolve(null);
+      return;
+    }
+    const record = {
+      bitmap: result.bitmap,
+      width: result.width,
+      height: result.height,
+    };
+    records.set(result.task.path, record);
+    releaseUnused();
+    if (request.notify) onReady?.(result.task.path, record);
+    request.resolve(record);
+  };
+  const removeResultListener = workerPool?.subscribe(finishWasmRequest);
+
+  const requestWasm = (entry, requestGeneration, notify) =>
+    new Promise((resolve) => {
+      wasmRequests.set(entry.relPath, {
+        generation: requestGeneration,
+        notify,
+        resolve,
+      });
+      workerPool?.enqueue(
+        [
+          {
+            path: entry.relPath,
+            kind: TASK_KINDS.FULL,
+            isHeicFile: true,
+            usesWasm: true,
+          },
+        ],
+        getPriorityContext?.(),
+      );
+    });
 
   const request = async (entry, { notify = true } = {}) => {
     if (!entry?.relPath) return null;
     const existing = records.get(entry.relPath);
     if (existing) return existing;
     if (pending.has(entry.relPath)) return pending.get(entry.relPath);
-
     const requestGeneration = generation;
     const task = (async () => {
       let url = null;
@@ -45,7 +114,7 @@ export function createOriginalController({ onReady, onFailed } = {}) {
         const image = new Image();
         image.src = url;
         await image.decode();
-        if (requestGeneration !== generation) {
+        if (requestGeneration !== generation || !isRetained(entry.relPath)) {
           URL.revokeObjectURL(url);
           return null;
         }
@@ -58,12 +127,17 @@ export function createOriginalController({ onReady, onFailed } = {}) {
         releaseUnused();
         if (notify) onReady?.(entry.relPath, record);
         return record;
-      } catch (error) {
+      } catch {
         if (url) URL.revokeObjectURL(url);
-        if (requestGeneration === generation && notify) {
-          onFailed?.(entry.relPath);
+        if (requestGeneration !== generation || !isRetained(entry.relPath)) {
+          return null;
         }
-        return null;
+        if (!isHeicPath(entry.relPath) || !workerPool) {
+          if (requestGeneration === generation && notify)
+            onFailed?.(entry.relPath, 'decode');
+          return null;
+        }
+        return requestWasm(entry, requestGeneration, notify);
       } finally {
         if (requestGeneration === generation) pending.delete(entry.relPath);
       }
@@ -79,7 +153,6 @@ export function createOriginalController({ onReady, onFailed } = {}) {
       direction: nextContext?.direction === -1 ? -1 : 1,
     };
     releaseUnused();
-
     const { predecodePath } = selectOriginalPaths({
       ...context,
       dimensionsByPath: dimensionsByPath(),
@@ -96,11 +169,13 @@ export function createOriginalController({ onReady, onFailed } = {}) {
 
   const reset = () => {
     generation += 1;
-    for (const record of records.values()) URL.revokeObjectURL(record.url);
+    for (const record of records.values()) releaseRecord(record);
+    for (const requestInfo of wasmRequests.values()) requestInfo.resolve(null);
     records.clear();
     pending.clear();
+    wasmRequests.clear();
     context = { photos: [], currentIndex: -1, direction: 1 };
   };
 
-  return { get, updateContext, reset };
+  return { get, updateContext, reset, destroy: () => removeResultListener?.() };
 }

@@ -12,8 +12,11 @@ export const GRID_EMPTY_NO_PHOTOS_MESSAGE =
 export const VIEWER_EMPTY_FOLDER_MESSAGE = '이 폴더에는 파일이 없습니다.';
 export const CLEAR_FILTER_BUTTON_LABEL = '필터 해제';
 export const OPEN_OTHER_FOLDER_BUTTON_LABEL = '다른 폴더 선택';
-export const HEIC_DECODE_FAILURE_MESSAGE =
-  '이 브라우저는 HEIC 형식을 직접 표시할 수 없습니다. 현재는 Safari 17 이상에서만 볼 수 있습니다.';
+export const HEIC_DECODE_FAILURE_MESSAGE = '이 파일을 디코딩하지 못했습니다.';
+export const HEIC_DECODER_LOAD_FAILURE_MESSAGE =
+  'HEIC 디코더를 불러오지 못했습니다.';
+export const HEIC_CANVAS_LIMIT_FAILURE_MESSAGE =
+  '사진 크기가 캔버스 제한을 넘어 표시할 수 없습니다.';
 export const DECODE_FAILURE_MESSAGE =
   '사진을 디코딩할 수 없습니다. 파일이 손상되었거나 브라우저가 지원하지 않는 형식일 수 있습니다.';
 export const SIDECAR_CREATED_BANNER_MESSAGE = `이 폴더에 ${SIDECAR_FILENAME}을 만들었습니다. 별점과 메모가 이 파일에 저장됩니다.`;
@@ -341,7 +344,14 @@ export function formatFolderHeaderLabel(folderPath, rootName) {
 }
 
 export function formatThumbnailProgress(progress) {
-  return `썸네일 ${formatNumber(progress.completed)} / ${formatNumber(progress.total)}`;
+  const label = `썸네일 ${formatNumber(progress.completed)} / ${formatNumber(progress.total)}`;
+  if (!Number.isFinite(progress.wasmEstimateSeconds)) return label;
+  return `${label} · ${formatWasmRemainingTime(progress.wasmEstimateSeconds)}`;
+}
+
+export function formatWasmRemainingTime(seconds) {
+  if (seconds < 60) return '1분 미만 남음';
+  return `약 ${Math.max(1, Math.round(seconds / 60))}분 남음`;
 }
 
 export function formatFilterChipLabel(filter, count) {
@@ -358,7 +368,9 @@ export function formatFilterChipAriaLabel(label) {
 export const FILTER_EMPTY_MESSAGE = '조건에 맞는 사진이 없습니다';
 export const ORIGINAL_LOADING_MESSAGE = '원본 불러오는 중…';
 
-export function getPhotoDecodeFailureMessage(extension) {
+export function getPhotoDecodeFailureMessage(extension, code = '') {
+  if (code === 'decoder-load') return HEIC_DECODER_LOAD_FAILURE_MESSAGE;
+  if (code === 'canvas-limit') return HEIC_CANVAS_LIMIT_FAILURE_MESSAGE;
   return extension === 'heic' || extension === 'heif'
     ? HEIC_DECODE_FAILURE_MESSAGE
     : DECODE_FAILURE_MESSAGE;

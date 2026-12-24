@@ -1,56 +1,83 @@
 import {
+  MAX_CONCURRENT_HEIC,
   calculatePoolSize,
   completeTask,
   createQueueState,
   dequeueNextTask,
-  enqueueTask,
   enqueueTasks,
   getPendingCount,
+  listPendingTasks,
+  reroutePendingHeicTasks,
+  restoreTask,
+  routeHeicTasks,
   reprioritizeQueue,
 } from '../core/queue.js';
 
-export function createThumbnailWorkerPool({ resolveFile, onTaskResult } = {}) {
+const WORKER_KINDS = Object.freeze({
+  THUMBNAIL: 'thumbnail',
+  HEIC: 'heic',
+});
+
+const WORKER_PATHS = Object.freeze({
+  [WORKER_KINDS.THUMBNAIL]: './thumbnail.worker.js',
+  [WORKER_KINDS.HEIC]: './heic.worker.js',
+});
+
+export function createPhotoWorkerPool({ resolveFile } = {}) {
   const poolSize = calculatePoolSize(
     typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 1,
   );
-
+  const maxHeicWorkers = Math.min(poolSize, MAX_CONCURRENT_HEIC);
   let queueState = createQueueState({ maxConcurrency: poolSize });
-  let slots = [];
+  let thumbnailSlots = [];
+  let heicSlots = [];
   let generation = 0;
   let nextRequestId = 1;
+  let nativeHeicRejected = false;
+  let decoderUnavailable = false;
+  const listeners = new Set();
+
+  const decoderStatus = () => ({ nativeHeicRejected, decoderUnavailable });
+  const notify = (result) => listeners.forEach((listener) => listener(result));
+  const notifyDecoderUnavailable = (tasks) => {
+    for (const task of tasks) {
+      notify({
+        task,
+        ok: false,
+        code: 'decoder-load',
+        reason: 'HEIC decoder could not be loaded.',
+      });
+    }
+  };
+  const reroutePending = () => {
+    const result = reroutePendingHeicTasks(queueState, decoderStatus());
+    queueState = result.state;
+    notifyDecoderUnavailable(result.rejected);
+  };
 
   const spawnWorkerForSlot = (slot, slotGeneration) => {
     const worker = new Worker(
-      new URL('./thumbnail.worker.js', import.meta.url),
-      { type: 'module' },
+      new URL(WORKER_PATHS[slot.kind], import.meta.url),
+      {
+        type: 'module',
+      },
     );
-
-    const handleWorkerCrash = (reason) => {
+    const crash = (reason) => {
       if (slotGeneration !== generation || slot.worker !== worker) return;
-
       const failedTask = slot.currentTask;
       slot.currentTask = null;
       slot.requestId = 0;
       slot.busy = false;
-
       try {
         worker.terminate();
       } catch {
         // Ignore termination failures on an already-dead worker.
       }
-
       slot.worker = spawnWorkerForSlot(slot, slotGeneration);
-
       if (failedTask) {
         queueState = completeTask(queueState, failedTask);
-        onTaskResult?.({
-          task: failedTask,
-          ok: false,
-          blob: null,
-          reason,
-        });
+        notify({ task: failedTask, ok: false, code: 'worker-crash', reason });
       }
-
       pump();
     };
 
@@ -58,64 +85,71 @@ export function createThumbnailWorkerPool({ resolveFile, onTaskResult } = {}) {
       if (slotGeneration !== generation || slot.worker !== worker) return;
       const data = event?.data;
       if (!data || data.id !== slot.requestId || !slot.currentTask) return;
-
-      const finishedTask = slot.currentTask;
+      const task = slot.currentTask;
       slot.currentTask = null;
       slot.requestId = 0;
       slot.busy = false;
+      queueState = completeTask(queueState, task);
 
-      queueState = completeTask(queueState, finishedTask);
-      onTaskResult?.({
-        task: finishedTask,
-        ok: Boolean(data.ok && data.blob),
-        blob: data.ok ? (data.blob ?? null) : null,
-        width: data.ok ? (data.width ?? null) : null,
-        height: data.ok ? (data.height ?? null) : null,
-        reason: data.ok ? '' : (data.reason ?? 'Thumbnail generation failed.'),
-      });
-
+      if (data.fallback) {
+        notify({ task, ok: false, fallback: true });
+        nativeHeicRejected = true;
+        reroutePending();
+        const { accepted } = routeHeicTasks([task], decoderStatus());
+        if (accepted[0]) queueState = restoreTask(queueState, accepted[0]);
+      } else {
+        const result = {
+          task,
+          ok: Boolean(data.ok),
+          blob: data.ok ? (data.blob ?? null) : null,
+          bitmap: data.ok ? (data.bitmap ?? null) : null,
+          width: data.ok ? (data.width ?? null) : null,
+          height: data.ok ? (data.height ?? null) : null,
+          code: data.ok ? '' : (data.code ?? 'decode'),
+          reason: data.ok ? '' : (data.reason ?? 'Photo decoding failed.'),
+          usedWasm: Boolean(data.usedWasm),
+          durationMs: data.durationMs ?? null,
+        };
+        if (result.code === 'decoder-load') {
+          decoderUnavailable = true;
+          reroutePending();
+        }
+        notify(result);
+      }
       pump();
     };
-
-    worker.onerror = (event) => {
-      const reason =
-        event && typeof event.message === 'string' && event.message
-          ? event.message
-          : 'Thumbnail worker crashed.';
-      handleWorkerCrash(reason);
-    };
-
+    worker.onerror = (event) =>
+      crash(event?.message || 'Photo worker crashed.');
     worker.onmessageerror = () => {
-      handleWorkerCrash('Thumbnail worker message deserialization failed.');
+      crash('Photo worker message deserialization failed.');
     };
-
     return worker;
   };
 
-  const ensureWorkers = () => {
-    if (slots.length > 0) return;
-    const currentGeneration = generation;
-    for (let index = 0; index < poolSize; index += 1) {
-      const slot = {
-        worker: null,
-        busy: false,
-        currentTask: null,
-        requestId: 0,
-      };
-      slot.worker = spawnWorkerForSlot(slot, currentGeneration);
-      slots.push(slot);
-    }
+  const getSlot = (usesWasm) => {
+    const slots = usesWasm ? heicSlots : thumbnailSlots;
+    const limit = usesWasm ? maxHeicWorkers : poolSize;
+    const idle = slots.find((slot) => !slot.busy);
+    if (idle) return idle;
+    if (slots.length >= limit) return null;
+    const slot = {
+      kind: usesWasm ? WORKER_KINDS.HEIC : WORKER_KINDS.THUMBNAIL,
+      worker: null,
+      busy: false,
+      currentTask: null,
+      requestId: 0,
+    };
+    slot.worker = spawnWorkerForSlot(slot, generation);
+    slots.push(slot);
+    return slot;
   };
 
-  const dispatchToSlot = async (slot, task, taskGeneration) => {
-    const requestId = nextRequestId;
-    nextRequestId += 1;
-
+  const dispatch = async (slot, task, taskGeneration) => {
+    const requestId = nextRequestId++;
     slot.busy = true;
     slot.currentTask = task;
     slot.requestId = requestId;
-
-    let file = null;
+    let file;
     try {
       file = await resolveFile?.(task.path);
     } catch (error) {
@@ -124,50 +158,50 @@ export function createThumbnailWorkerPool({ resolveFile, onTaskResult } = {}) {
       slot.currentTask = null;
       slot.requestId = 0;
       queueState = completeTask(queueState, task);
-      onTaskResult?.({
+      notify({
         task,
         ok: false,
-        blob: null,
+        code: 'file-read',
         reason:
-          error instanceof Error && error.message
-            ? error.message
-            : 'Failed to read photo file.',
+          error instanceof Error ? error.message : 'Failed to read photo file.',
       });
       pump();
       return;
     }
-
     if (taskGeneration !== generation || slot.requestId !== requestId) return;
-
     if (!file) {
       slot.busy = false;
       slot.currentTask = null;
       slot.requestId = 0;
       queueState = completeTask(queueState, task);
-      onTaskResult?.({
+      notify({
         task,
         ok: false,
-        blob: null,
+        code: 'file-read',
         reason: 'Photo file is unavailable.',
       });
       pump();
       return;
     }
-
     try {
-      slot.worker.postMessage({ id: requestId, file });
+      slot.worker.postMessage({
+        id: requestId,
+        file,
+        kind: task.kind,
+        isHeicFile: task.isHeicFile,
+      });
     } catch (error) {
       if (taskGeneration !== generation || slot.requestId !== requestId) return;
       slot.busy = false;
       slot.currentTask = null;
       slot.requestId = 0;
       queueState = completeTask(queueState, task);
-      onTaskResult?.({
+      notify({
         task,
         ok: false,
-        blob: null,
+        code: 'dispatch',
         reason:
-          error instanceof Error && error.message
+          error instanceof Error
             ? error.message
             : 'Failed to dispatch task to worker.',
       });
@@ -175,46 +209,42 @@ export function createThumbnailWorkerPool({ resolveFile, onTaskResult } = {}) {
     }
   };
 
-  const pump = () => {
-    if (slots.length === 0) return;
-
-    const currentGeneration = generation;
-    for (const slot of slots) {
-      if (slot.busy) continue;
+  function pump() {
+    const taskGeneration = generation;
+    while (true) {
       const step = dequeueNextTask(queueState);
-      if (!step.task) break;
+      if (!step.task) return;
+      const slot = getSlot(step.task.usesWasm);
+      if (!slot) return;
       queueState = step.state;
-      void dispatchToSlot(slot, step.task, currentGeneration);
+      void dispatch(slot, step.task, taskGeneration);
     }
-  };
+  }
 
   const enqueue = (tasks, context) => {
     if (!Array.isArray(tasks) || tasks.length === 0) return;
-    queueState = enqueueTasks(queueState, tasks, context);
-    if (getPendingCount(queueState) > 0) {
-      ensureWorkers();
-      pump();
-    }
+    const { accepted, rejected } = routeHeicTasks(tasks, decoderStatus());
+    notifyDecoderUnavailable(rejected);
+    queueState = enqueueTasks(queueState, accepted, context);
+    if (getPendingCount(queueState) > 0) pump();
   };
-
-  const enqueueOne = (task, context) => {
-    if (!task) return;
-    queueState = enqueueTask(queueState, task, context);
-    if (getPendingCount(queueState) > 0) {
-      ensureWorkers();
-      pump();
-    }
-  };
-
   const reprioritize = (context) => {
     if (getPendingCount(queueState) === 0) return;
+    const before = new Map(
+      listPendingTasks(queueState).map((task) => [task.key, task]),
+    );
     queueState = reprioritizeQueue(queueState, context);
+    const after = new Set(listPendingTasks(queueState).map((task) => task.key));
+    for (const key of before.keys()) {
+      if (!after.has(key)) {
+        notify({ task: before.get(key), ok: false, cancelled: true });
+      }
+    }
     pump();
   };
-
   const reset = () => {
     generation += 1;
-    for (const slot of slots) {
+    for (const slot of [...thumbnailSlots, ...heicSlots]) {
       slot.busy = false;
       slot.currentTask = null;
       slot.requestId = 0;
@@ -224,15 +254,22 @@ export function createThumbnailWorkerPool({ resolveFile, onTaskResult } = {}) {
         // Ignore termination failures during teardown.
       }
     }
-    slots = [];
+    thumbnailSlots = [];
+    heicSlots = [];
+    nativeHeicRejected = false;
+    decoderUnavailable = false;
     queueState = createQueueState({ maxConcurrency: poolSize });
   };
 
   return {
     poolSize,
     enqueue,
-    enqueueOne,
     reprioritize,
     reset,
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {};
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
 }

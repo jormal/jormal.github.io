@@ -16,6 +16,7 @@ export function createViewer({
   stageEl,
   mediaViewportEl,
   imgEl,
+  canvasEl,
   errorCardEl,
   errorKindEl,
   errorNameEl,
@@ -49,7 +50,7 @@ export function createViewer({
   const zoom = createZoom({
     stageEl,
     mediaViewportEl,
-    imgEl,
+    mediaEl: imgEl,
     controlsEl: zoomControlsEl,
     originalLoadingEl,
     zoomOutBtnEl,
@@ -60,15 +61,58 @@ export function createViewer({
   });
 
   const focusStage = () => stageEl.focus({ preventScroll: true });
+  const hideCanvas = () => {
+    canvasEl.hidden = true;
+    canvasEl.removeAttribute('role');
+    canvasEl.removeAttribute('aria-label');
+  };
+  const reportDisplayedSource = (source) => {
+    onPhotoLoaded?.({
+      relPath: activePath,
+      ok: true,
+      width: source.width,
+      height: source.height,
+    });
+  };
   const setDisplayedSource = (source) => {
-    if (!source?.url || !hasDimensions(source)) return false;
-    imgEl.src = source.url;
-    imgEl.style.width = `${source.width}px`;
-    imgEl.style.height = `${source.height}px`;
-    imgEl.alt = activeEntry?.name ?? '';
-    imgEl.hidden = false;
+    if (!hasDimensions(source)) return false;
+    if (source.bitmap) {
+      try {
+        canvasEl.width = source.width;
+        canvasEl.height = source.height;
+        const context = canvasEl.getContext('2d');
+        if (!context) return false;
+        context.clearRect(0, 0, source.width, source.height);
+        context.drawImage(source.bitmap, 0, 0);
+      } catch {
+        return false;
+      }
+      imgEl.hidden = true;
+      imgEl.removeAttribute('src');
+      canvasEl.style.width = `${source.width}px`;
+      canvasEl.style.height = `${source.height}px`;
+      canvasEl.setAttribute('role', 'img');
+      canvasEl.setAttribute('aria-label', activeEntry?.name ?? '');
+      canvasEl.hidden = false;
+      zoom.setMediaElement(canvasEl);
+    } else if (source.url) {
+      hideCanvas();
+      imgEl.src = source.url;
+      imgEl.style.width = `${source.width}px`;
+      imgEl.style.height = `${source.height}px`;
+      imgEl.alt = activeEntry?.name ?? '';
+      imgEl.hidden = false;
+      zoom.setMediaElement(imgEl);
+    } else {
+      return false;
+    }
     errorCardEl.hidden = true;
     return zoom.show({ dimensions: source, isOriginal: originalReady });
+  };
+  const showDisplayedSource = (source) => {
+    if (!setDisplayedSource(source)) return false;
+    reportDisplayedSource(source);
+    return true;
   };
   const updateNavButtons = (index, total) => {
     const hasPhotos = total > 0;
@@ -82,6 +126,7 @@ export function createViewer({
     originalReady = false;
     imgEl.hidden = true;
     imgEl.removeAttribute('src');
+    hideCanvas();
     imgEl.alt = '';
     errorKindEl.textContent = getPhotoKindLabel(entry.relPath || entry.name);
     errorNameEl.textContent = entry.name;
@@ -91,7 +136,7 @@ export function createViewer({
   const showPhoto = (entry, index, total, { thumbnail, original } = {}) => {
     activePath = entry.relPath;
     activeEntry = entry;
-    originalReady = Boolean(original?.url);
+    originalReady = Boolean(original?.url || original?.bitmap);
     emptyCardEl.hidden = true;
     updateNavButtons(index, total);
     captionNameEl.textContent = entry.name;
@@ -99,7 +144,7 @@ export function createViewer({
     captionOutsideEl.hidden = !entry.outOfFilter;
     captionEl.hidden = false;
     const source = originalReady ? original : thumbnail;
-    if (hasDimensions(source)) setDisplayedSource(source);
+    if (hasDimensions(source)) showDisplayedSource(source);
     onRequestOriginal?.(entry);
   };
   const showOriginal = (relPath, source) => {
@@ -114,20 +159,18 @@ export function createViewer({
       return;
     }
     originalReady = true;
-    setDisplayedSource(source);
-    onPhotoLoaded?.({
-      relPath,
-      ok: true,
-      width: source.width,
-      height: source.height,
-    });
+    if (!showDisplayedSource(source)) {
+      showOriginalFailure(relPath, 'canvas-limit');
+      return;
+    }
   };
-  const showOriginalFailure = (relPath) => {
+  const showOriginalFailure = (relPath, code = '') => {
     if (relPath !== activePath || !activeEntry) return;
     showErrorCard(
       activeEntry,
       getPhotoDecodeFailureMessage(
         getFileExtension(activeEntry.relPath || activeEntry.name),
+        code,
       ),
     );
     onPhotoLoaded?.({ relPath, ok: false, width: null, height: null });
@@ -136,7 +179,7 @@ export function createViewer({
     if (relPath !== activePath || originalReady || !hasDimensions(source)) {
       return;
     }
-    setDisplayedSource(source);
+    showDisplayedSource(source);
   };
 
   prevBtnEl.addEventListener('click', (event) => {
@@ -162,6 +205,7 @@ export function createViewer({
     originalReady = false;
     imgEl.hidden = true;
     imgEl.removeAttribute('src');
+    hideCanvas();
     imgEl.alt = '';
     errorCardEl.hidden = true;
     captionEl.hidden = true;

@@ -106,3 +106,37 @@ export function summarizeThumbnailProgress({
     shouldShow: safeTotal > 0 && !isComplete,
   };
 }
+
+export function estimateWasmRemainingSeconds({
+  completedDurationsMs = [],
+  remaining = 0,
+  concurrency = 1,
+  decoderAvailable = true,
+  previousEstimateSeconds = null,
+} = {}) {
+  const safeRemaining = toNonNegativeInt(remaining);
+  const safeConcurrency = Math.max(1, toNonNegativeInt(concurrency));
+  const samples = completedDurationsMs
+    .filter((duration) => Number.isFinite(duration) && duration > 0)
+    .slice(-6);
+
+  if (!decoderAvailable || safeRemaining === 0 || samples.length < 2) {
+    return null;
+  }
+
+  const averageMs =
+    samples.reduce((sum, duration) => sum + duration, 0) / samples.length;
+  const rawSeconds = (averageMs * safeRemaining) / (safeConcurrency * 1000);
+  const roundedSeconds = Math.max(1, Math.round(rawSeconds / 30) * 30);
+
+  if (Number.isFinite(previousEstimateSeconds)) {
+    const hysteresisThresholdSeconds = 30;
+    if (
+      Math.abs(rawSeconds - previousEstimateSeconds) <=
+      hysteresisThresholdSeconds
+    ) {
+      return previousEstimateSeconds;
+    }
+  }
+  return roundedSeconds;
+}

@@ -12,6 +12,12 @@ export const TASK_KINDS = Object.freeze({
   THUMB: 'thumb',
 });
 
+export const HEIC_TASK_ROUTES = Object.freeze({
+  NATIVE: 'native',
+  WASM: 'wasm',
+  REJECT: 'reject',
+});
+
 export const MIN_POOL_SIZE = 1;
 export const MAX_POOL_SIZE = 4;
 export const MAX_CONCURRENT_HEIC = 2;
@@ -34,6 +40,32 @@ export function createPathIndex(orderedPaths) {
     indexByPath.set(normalizeRelativePath(orderedPaths[index]), index);
   }
   return indexByPath;
+}
+
+export function resolveHeicTaskRoute(
+  task,
+  { nativeHeicRejected = false, decoderUnavailable = false } = {},
+) {
+  if (!task?.isHeicFile) return HEIC_TASK_ROUTES.NATIVE;
+  if (decoderUnavailable) return HEIC_TASK_ROUTES.REJECT;
+  if (task.kind === TASK_KINDS.FULL || nativeHeicRejected) {
+    return HEIC_TASK_ROUTES.WASM;
+  }
+  return HEIC_TASK_ROUTES.NATIVE;
+}
+
+export function routeHeicTasks(tasks, status = {}) {
+  const accepted = [];
+  const rejected = [];
+  for (const task of tasks ?? []) {
+    const route = resolveHeicTaskRoute(task, status);
+    if (route === HEIC_TASK_ROUTES.REJECT) {
+      rejected.push(task);
+    } else {
+      accepted.push({ ...task, usesWasm: route === HEIC_TASK_ROUTES.WASM });
+    }
+  }
+  return { accepted, rejected };
 }
 
 function resolveIndexByPath(context) {
@@ -168,18 +200,38 @@ function compareByPriority(priority, a, b) {
   return a._index - b._index;
 }
 
-function attachOrderFields(task, evaluation) {
+function createQueueEntry(
+  task,
+  {
+    priority,
+    index = task.index,
+    sortIndex = index,
+    distance = 0,
+    isForward = true,
+  },
+) {
   return {
     key: task.key,
-    path: task.path,
+    path: normalizeRelativePath(task.path),
     kind: task.kind,
-    isHeic: task.isHeic,
-    index: evaluation.index,
-    priority: evaluation.priority,
-    _index: evaluation.sortIndex ?? evaluation.index,
-    _distance: evaluation.distance,
-    _isForward: evaluation.isForward,
+    isHeicFile: task.isHeicFile,
+    usesWasm: task.usesWasm,
+    index,
+    priority,
+    _index: sortIndex ?? Number.MAX_SAFE_INTEGER,
+    _distance: distance,
+    _isForward: isForward,
   };
+}
+
+function attachOrderFields(task, evaluation) {
+  return createQueueEntry(task, {
+    priority: evaluation.priority,
+    index: evaluation.index,
+    sortIndex: evaluation.sortIndex ?? evaluation.index,
+    distance: evaluation.distance,
+    isForward: evaluation.isForward,
+  });
 }
 
 function stripInternalFields(entry) {
@@ -187,7 +239,8 @@ function stripInternalFields(entry) {
     key: entry.key,
     path: entry.path,
     kind: entry.kind,
-    isHeic: entry.isHeic,
+    isHeicFile: entry.isHeicFile,
+    usesWasm: entry.usesWasm,
     index: entry.index,
     priority: entry.priority,
   };
@@ -270,7 +323,8 @@ export function enqueueTasks(state, tasks, context = {}) {
       key,
       path,
       kind,
-      isHeic: Boolean(rawTask.isHeic),
+      isHeicFile: Boolean(rawTask.isHeicFile),
+      usesWasm: Boolean(rawTask.usesWasm),
       index: rawTask.index,
     };
 
@@ -302,6 +356,55 @@ export function enqueueTasks(state, tasks, context = {}) {
 
 export function enqueueTask(state, task, context = {}) {
   return enqueueTasks(state, [task], context);
+}
+
+export function restoreTask(state, task) {
+  const priority = Number.isInteger(task?.priority)
+    ? task.priority
+    : PRIORITIES.P3;
+  if (priority < PRIORITIES.P0 || priority > PRIORITIES.P3) return state;
+  if (state.pendingKeys.has(task.key) || state.running.has(task.key))
+    return state;
+
+  const entry = createQueueEntry(
+    {
+      ...task,
+      isHeicFile: Boolean(task.isHeicFile),
+      usesWasm: Boolean(task.usesWasm),
+    },
+    {
+      priority,
+      sortIndex: task.index ?? Number.MAX_SAFE_INTEGER,
+    },
+  );
+
+  const buckets = state.buckets.slice();
+  buckets[priority] = mergeSortedBucket(priority, buckets[priority], [entry]);
+  const pendingKeys = new Set(state.pendingKeys);
+  pendingKeys.add(entry.key);
+  return { ...state, buckets, pendingKeys };
+}
+
+export function reroutePendingHeicTasks(state, status = {}) {
+  const buckets = [[], [], [], []];
+  const rejected = [];
+  for (let priority = 0; priority < state.buckets.length; priority += 1) {
+    for (const task of state.buckets[priority]) {
+      const route = resolveHeicTaskRoute(task, status);
+      if (route === HEIC_TASK_ROUTES.REJECT) {
+        rejected.push(stripInternalFields(task));
+        continue;
+      }
+      buckets[priority].push({
+        ...task,
+        usesWasm: route === HEIC_TASK_ROUTES.WASM,
+      });
+    }
+  }
+  const pendingKeys = new Set(
+    buckets.flatMap((bucket) => bucket.map((task) => task.key)),
+  );
+  return { state: { ...state, buckets, pendingKeys }, rejected };
 }
 
 export function reprioritizeQueue(state, context = {}) {
@@ -346,7 +449,7 @@ export function dequeueNextTask(state) {
   for (let priority = 0; priority < 4; priority += 1) {
     const bucket = state.buckets[priority];
     const selectedIndex = bucket.findIndex(
-      (entry) => canRunHeic || !entry.isHeic,
+      (entry) => canRunHeic || !entry.usesWasm,
     );
     if (selectedIndex === -1) continue;
 
@@ -370,7 +473,7 @@ export function dequeueNextTask(state) {
         buckets: nextBuckets,
         pendingKeys: nextPendingKeys,
         running: nextRunning,
-        runningHeicCount: state.runningHeicCount + (task.isHeic ? 1 : 0),
+        runningHeicCount: state.runningHeicCount + (task.usesWasm ? 1 : 0),
       },
       task,
     };
@@ -396,7 +499,7 @@ export function completeTask(state, taskOrKey) {
     running: nextRunning,
     runningHeicCount: Math.max(
       0,
-      state.runningHeicCount - (runningTask.isHeic ? 1 : 0),
+      state.runningHeicCount - (runningTask.usesWasm ? 1 : 0),
     ),
   };
 }

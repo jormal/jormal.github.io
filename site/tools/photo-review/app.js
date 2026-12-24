@@ -31,6 +31,7 @@ import { createThumbnailController } from './thumbnail-controller.js';
 import { createFilterWorkspaceController } from './filter-workspace-controller.js';
 import { createPhotoListController } from './photo-list-controller.js';
 import { createOriginalController } from './original-controller.js';
+import { createPhotoWorkerSession } from './photo-worker-session.js';
 import { bindDropZone } from './ui/drop-zone.js';
 import { getAppElements } from './ui/elements.js';
 import { createFileTree } from './ui/file-tree.js';
@@ -264,6 +265,7 @@ function init() {
     el.thumbnailProgress.hidden = false;
   }
   let viewer = null;
+  const workerSession = createPhotoWorkerSession(() => state.entries);
   const thumbnails = createThumbnailController({
     onThumbnailUpdated: (relPath) => {
       if (state.screen === 'workspace') {
@@ -272,6 +274,7 @@ function init() {
       }
     },
     onProgressChange: renderThumbnailProgress,
+    workerPool: workerSession.workerPool,
   });
   const stripGrid = createStripGrid({
     filmstripEl: el.filmstrip,
@@ -363,6 +366,7 @@ function init() {
     stageEl: el.singleView,
     mediaViewportEl: el.stageMediaViewport,
     imgEl: el.stageImg,
+    canvasEl: el.stageCanvas,
     errorCardEl: el.stageErrorCard,
     errorKindEl: el.stageErrorKind,
     errorNameEl: el.stageErrorName,
@@ -414,7 +418,10 @@ function init() {
   const originals = createOriginalController({
     onReady: viewer.showOriginal,
     onFailed: viewer.showOriginalFailure,
+    workerPool: workerSession.workerPool,
+    getPriorityContext: () => thumbnails.getPriorityContext(),
   });
+  workerSession.setControllers({ thumbnails, originals });
   const filterWorkspace = createFilterWorkspaceController({
     photoList,
     getCurrentPath: () => getCurrentPhotoPath(),
@@ -601,6 +608,10 @@ function init() {
     if (currentIndex < 0) return;
     const photo = state.photos[currentIndex];
     session.updateLastPath(photo.relPath);
+    thumbnails.updateContext({
+      anchorIndex: currentIndex,
+      direction: state.lastDirection,
+    });
     if (state.view === VIEWS.SINGLE) {
       showCurrentPhoto();
       stripGrid.setCurrentIndex(currentIndex);
@@ -611,11 +622,6 @@ function init() {
       syncTreeToPhoto(photo.relPath);
       showPhotoContext(photo);
     }
-
-    thumbnails.updateContext({
-      anchorIndex: currentIndex,
-      direction: state.lastDirection,
-    });
   }
   function goToAdjacentFolder(direction) {
     const target = findAdjacentFolderIndex(
@@ -900,8 +906,7 @@ function init() {
     el.topbarFolderName.textContent = state.rootName;
     el.topbarFolderName.title = state.rootName;
 
-    thumbnails.reset();
-    originals.reset();
+    workerSession.reset();
     stripGrid.reset();
     fileTree.reset();
     fileTree.setRows(
@@ -984,8 +989,7 @@ function init() {
 
     panel.flushNote();
     const closePromise = session.closeSession();
-    thumbnails.reset();
-    originals.reset();
+    workerSession.reset();
     stripGrid.reset();
     statusUI.reset();
     viewer.reset();
@@ -1283,8 +1287,7 @@ function init() {
   });
 
   window.addEventListener('pagehide', () => {
-    thumbnails.reset();
-    originals.reset();
+    workerSession.reset();
     if (!session.hasActiveSession()) return;
     panel.flushNote();
     session.closeSession();

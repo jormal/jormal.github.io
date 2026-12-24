@@ -952,7 +952,8 @@
   width: 100%;
 }
 
-.pr-stage-img {
+.pr-stage-img,
+.pr-stage-canvas {
   display: block;
   flex: 0 0 auto;
   height: auto;
@@ -966,11 +967,13 @@
   will-change: transform;
 }
 
-.pr-stage.is-pannable .pr-stage-img {
+.pr-stage.is-pannable .pr-stage-img,
+.pr-stage.is-pannable .pr-stage-canvas {
   cursor: grab;
 }
 
-.pr-stage.is-dragging .pr-stage-img {
+.pr-stage.is-dragging .pr-stage-img,
+.pr-stage.is-dragging .pr-stage-canvas {
   cursor: grabbing;
 }
 

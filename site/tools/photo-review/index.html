@@ -299,9 +299,10 @@
                 지원 사진 확장자: JPG, JPEG, PNG, GIF, WebP, AVIF, HEIC, HEIF
               </li>
               <li>
-                HEIC 사진은 현재 브라우저가 직접 표시하는 Safari 17 이상에서만
-                보이며, Chrome·Firefox에서는 표시 불가 안내가 나오지만 별점과
-                메모는 남길 수 있습니다.
+                HEIC·HEIF는 브라우저가 직접 표시하지 못할 때 이 기기 안에서
+                디코딩해 Chrome·Firefox에서도 볼 수 있습니다. 디코더를
+                불러오거나 파일을 디코딩하지 못하면 표시 불가 안내가 나오지만
+                별점과 메모는 남길 수 있습니다.
               </li>
             </ul>
           </article>
@@ -436,6 +437,11 @@
                     class="pr-stage-media-viewport"
                   >
                     <img id="stage-img" class="pr-stage-img" alt="" hidden />
+                    <canvas
+                      id="stage-canvas"
+                      class="pr-stage-canvas"
+                      hidden
+                    ></canvas>
 
                     <div id="stage-error-card" class="pr-stage-card" hidden>
                       <span
