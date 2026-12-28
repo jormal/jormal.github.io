@@ -157,10 +157,21 @@ function countPreparedPhotos(preparedPhotos) {
   };
 }
 
-export function countByRating(entries, ratingsByPath = null) {
+export function rebuildRatingState(entries, ratingsByPath = null) {
   const photos = filterPhotoEntries(entries);
   const lookup = normalizeRatingsLookup(ratingsByPath);
-  return countPreparedPhotos(preparePhotosWithRatings(photos, lookup));
+  const preparedPhotos = preparePhotosWithRatings(photos, lookup);
+
+  return {
+    ratingsByPath: new Map(
+      preparedPhotos.map(({ relPath, rating }) => [relPath, rating]),
+    ),
+    counts: countPreparedPhotos(preparedPhotos),
+  };
+}
+
+export function countByRating(entries, ratingsByPath = null) {
+  return rebuildRatingState(entries, ratingsByPath).counts;
 }
 
 export function findUnratedPhotoIndex(
@@ -366,9 +377,9 @@ export function filterAndSortPhotos(
   } = options;
 
   const photos = filterPhotoEntries(entries);
-  const lookup = normalizeRatingsLookup(ratingsByPath);
-  const sorted = preparePhotosWithRatings(photos, lookup);
-  const counts = countPreparedPhotos(sorted);
+  const ratingState = rebuildRatingState(photos, ratingsByPath);
+  const sorted = preparePhotosWithRatings(photos, ratingState.ratingsByPath);
+  const { counts } = ratingState;
   const field = sort?.field ?? SORT_FIELDS.PATH;
   const direction = sort?.order === SORT_ORDERS.DESC ? -1 : 1;
 

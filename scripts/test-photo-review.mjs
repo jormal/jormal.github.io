@@ -52,6 +52,7 @@ import {
   matchesRatingFilter,
   normalizePhotoViewState,
   normalizeRating,
+  rebuildRatingState,
   sortPhotos,
   updateOutOfFilterOnNavigate,
   updateOutOfFilterOnRating,
@@ -1105,6 +1106,25 @@ test('merge(reconcile): reconnects unique 1:1 fingerprint matches, skips ambiguo
   assert.equal('newPhotoCount' in result, false);
 });
 
+test('merge: keeps records for scanned photos omitted from a filtered visible list', () => {
+  const record = makeRecord({
+    photos: {
+      'visible.jpg': makePhotoEntry({ rating: 5 }),
+      'hidden.jpg': makePhotoEntry({ rating: 4, note: 'keep this note' }),
+    },
+  });
+  const allScannedPhotos = [
+    { relPath: 'visible.jpg', size: 100, lastModified: 1000 },
+    { relPath: 'hidden.jpg', size: 200, lastModified: 2000 },
+  ];
+
+  const result = reconcileRecords(record, allScannedPhotos);
+
+  assert.equal(result.record.photos['hidden.jpg'].rating, 4);
+  assert.equal(result.record.photos['hidden.jpg'].note, 'keep this note');
+  assert.equal(result.record.orphans['hidden.jpg'], undefined);
+});
+
 // ============================================================================
 // core/keys
 // ============================================================================
@@ -1322,6 +1342,34 @@ test('filter: finds unrated photos in both directions and handles boundaries', (
   assert.equal(findUnratedPhotoIndex(photos, ratings, 3, -1), 1);
   assert.equal(findUnratedPhotoIndex(photos, ratings, 2, 1), -1);
   assert.equal(findUnratedPhotoIndex(photos, ratings, -1, -1), -1);
+});
+
+test('filter: rebuilds the rating cache and counts from imported record entries', () => {
+  const photos = [
+    { relPath: 'day1/IMG_1.JPG' },
+    { relPath: 'day1/IMG_2.JPG' },
+    { relPath: 'day2/IMG_3.JPG' },
+  ];
+  const rebuilt = rebuildRatingState(photos, {
+    'day1/IMG_1.JPG': { rating: 4 },
+    'day1/IMG_2.JPG': { rating: null },
+    'missing.JPG': { rating: 5 },
+  });
+
+  assert.deepEqual(
+    [...rebuilt.ratingsByPath],
+    [
+      ['day1/IMG_1.JPG', 4],
+      ['day1/IMG_2.JPG', null],
+      ['day2/IMG_3.JPG', null],
+    ],
+  );
+  assert.deepEqual(rebuilt.counts, {
+    total: 3,
+    unrated: 2,
+    rated: 1,
+    byRating: { 0: 2, 1: 0, 2: 0, 3: 0, 4: 1, 5: 0 },
+  });
 });
 
 test('filter: finds the first photo in adjacent folders and handles boundaries', () => {

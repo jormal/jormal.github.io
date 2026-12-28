@@ -810,6 +810,7 @@ export function createSessionController({
     startInitialSync,
     closeSession,
     getPhotoReview,
+    getPhotoReviews: () => state.record?.photos ?? {},
     updateRating,
     updateNote,
     updateLastPath,

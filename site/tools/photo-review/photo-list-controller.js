@@ -7,6 +7,7 @@ import {
   matchesRatingFilter,
   normalizePhotoViewState,
   normalizeRating,
+  rebuildRatingState,
   sortPhotos,
   updateOutOfFilterOnNavigate,
   updateOutOfFilterOnRating,
@@ -44,7 +45,10 @@ function hasRetainedOutOfFilterPhoto(state) {
   return Boolean(state?.currentPath || state?.previousAutoAdvancePath);
 }
 
-export function createPhotoListController({ getReview } = {}) {
+export function createPhotoListController({
+  getReview,
+  getReviewsByPath,
+} = {}) {
   let allPhotos = [];
   let photosByPath = new Map();
   let pathOrderedPhotos = [];
@@ -77,6 +81,13 @@ export function createPhotoListController({ getReview } = {}) {
     matchedCount = next.matchedCount;
     ratingSortNeedsRebuild = false;
     return result({ itemsChanged: true, summaryChanged: true });
+  };
+
+  const rebuildRatings = () => {
+    ratingsByPath = rebuildRatingState(
+      allPhotos,
+      getReviewsByPath?.(),
+    ).ratingsByPath;
   };
 
   const findClosestMatchingPath = (currentPath) => {
@@ -120,12 +131,7 @@ export function createPhotoListController({ getReview } = {}) {
       field: SORT_FIELDS.PATH,
       order: SORT_ORDERS.ASC,
     });
-    ratingsByPath = new Map(
-      allPhotos.map((photo) => [
-        normalizeRelativePath(photo.relPath),
-        ratingFor(getReview, photo.relPath),
-      ]),
-    );
+    rebuildRatings();
     viewState = normalizePhotoViewState(savedViewState);
     outOfFilterState = createOutOfFilterState();
     return { ...rebuild(), activePath: findClosestMatchingPath(currentPath) };
@@ -241,6 +247,21 @@ export function createPhotoListController({ getReview } = {}) {
     return result({ summaryChanged: true, updatedItem });
   };
 
+  const refreshRatings = (currentPath) => {
+    rebuildRatings();
+    if (currentPath) {
+      const matchesFilter = matchesRatingFilter(
+        ratingsByPath.get(normalizeRelativePath(currentPath)),
+        createRatingFilter(viewState),
+      );
+      outOfFilterState = updateOutOfFilterOnRating(outOfFilterState, {
+        path: currentPath,
+        matchesFilter,
+      });
+    }
+    return { ...rebuild(), activePath: findClosestMatchingPath(currentPath) };
+  };
+
   const onNavigate = (fromPath, toPath, { isAutoAdvance = false } = {}) => {
     const previousOutOfFilterState = outOfFilterState;
     outOfFilterState = updateOutOfFilterOnNavigate(outOfFilterState, {
@@ -288,6 +309,7 @@ export function createPhotoListController({ getReview } = {}) {
     toggleFilterMode,
     setSort,
     onRatingChanged,
+    refreshRatings,
     onNavigate,
     retainPath,
     clear,

@@ -252,6 +252,7 @@ function init() {
   });
   const photoList = createPhotoListController({
     getReview: (relPath) => session.getPhotoReview(relPath),
+    getReviewsByPath: () => session.getPhotoReviews(),
   });
   function renderThumbnailProgress(progress) {
     if (!progress || !progress.shouldShow || state.screen !== 'workspace') {
@@ -506,13 +507,14 @@ function init() {
       hasPhotos: state.photos.length > 0,
       onExport: () => handleExport(),
       onJumpToFirstUnrated: () => {
+        const allPhotos = photoList.getAllPhotos();
         const idx = findUnratedPhotoIndex(
-          state.photos,
+          allPhotos,
           photoList.getRatingsByPath(),
           -1,
           1,
         );
-        if (idx >= 0) goToPhotoIndex(idx);
+        if (idx >= 0) revealPhotoPath(allPhotos[idx].relPath);
       },
       onJumpToFirst: () => goToPhotoIndex(0),
     });
@@ -856,7 +858,10 @@ function init() {
     if (!session.hasActiveSession()) return;
     panel.flushNote();
 
-    const result = await session.importRecordFile(file, state.photos);
+    const result = await session.importRecordFile(
+      file,
+      photoList.getAllPhotos(),
+    );
     if (!result.ok) {
       statusUI.showBanner({
         message: buildImportErrorBannerMessage(result.message),
@@ -865,6 +870,10 @@ function init() {
       return;
     }
 
+    ratingHistory.reset();
+    const refreshed = photoList.refreshRatings(getCurrentPhotoPath());
+    filterWorkspace.sync(refreshed, refreshed.activePath);
+    showCurrentPhoto();
     const activePhoto = getActivePhoto();
     if (activePhoto) {
       panel.updatePhotoReview(
