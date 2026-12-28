@@ -76,6 +76,49 @@ function mergeEntryMaps(localMapInput, remoteMapInput) {
   return { merged, counts };
 }
 
+function getEntriesAtPath(record, relPath) {
+  const entries = [];
+  for (const map of [record.photos, record.orphans]) {
+    const entry = normalizeEntryMap(map).get(relPath);
+    if (entry) entries.push(entry);
+  }
+  return entries;
+}
+
+function getLatestEntry(entries) {
+  let latest = entries[0];
+  for (const entry of entries.slice(1)) {
+    if (Date.parse(entry.updatedAt) > Date.parse(latest.updatedAt)) {
+      latest = entry;
+    }
+  }
+  return latest;
+}
+
+function deduplicateMergedPaths(photos, orphans, localRecord, remoteRecord) {
+  for (const relPath of Object.keys(photos)) {
+    if (!Object.prototype.hasOwnProperty.call(orphans, relPath)) continue;
+
+    const localEntries = getEntriesAtPath(localRecord, relPath);
+    const remoteEntries = getEntriesAtPath(remoteRecord, relPath);
+    const entry = getLatestEntry([...localEntries, ...remoteEntries]);
+    const localOrphans = normalizeEntryMap(localRecord.orphans);
+    const localPhotos = normalizeEntryMap(localRecord.photos);
+    const remotePhotos = normalizeEntryMap(remoteRecord.photos);
+
+    if (localOrphans.has(relPath)) {
+      delete photos[relPath];
+      orphans[relPath] = clonePhotoEntry(entry);
+    } else if (localPhotos.has(relPath) || remotePhotos.has(relPath)) {
+      photos[relPath] = clonePhotoEntry(entry);
+      delete orphans[relPath];
+    } else {
+      delete photos[relPath];
+      orphans[relPath] = clonePhotoEntry(entry);
+    }
+  }
+}
+
 function pickSession(localRecord, remoteRecord, remoteNewer) {
   const primary = remoteNewer ? remoteRecord.session : localRecord.session;
   const fallback = remoteNewer ? localRecord.session : remoteRecord.session;
@@ -98,6 +141,7 @@ export function mergeRecords(localRecord, remoteRecord, options = {}) {
     localRecord.orphans ?? {},
     remoteRecord.orphans ?? {},
   );
+  deduplicateMergedPaths(photos, orphans, localRecord, remoteRecord);
 
   const localSavedAt = Date.parse(localRecord.savedAt);
   const remoteSavedAt = Date.parse(remoteRecord.savedAt);
@@ -245,23 +289,27 @@ export function reconcileRecords(record, scannedFiles) {
   const missingEntries = [];
   const existingPhotos = normalizeEntryMap(record.photos);
   const existingOrphans = normalizeEntryMap(record.orphans);
+  const existingEntries = new Map();
 
   for (const [relPath, entry] of existingPhotos.entries()) {
-    if (scannedByPath.has(relPath)) {
-      nextPhotos[relPath] = clonePhotoEntry(entry);
-    } else {
-      missingEntries.push({ oldPath: relPath, entry, wasOrphan: false });
-    }
+    existingEntries.set(relPath, { entry, wasOrphan: false });
   }
 
   for (const [relPath, entry] of existingOrphans.entries()) {
+    const existing = existingEntries.get(relPath);
     if (
-      scannedByPath.has(relPath) &&
-      !Object.prototype.hasOwnProperty.call(nextPhotos, relPath)
+      !existing ||
+      Date.parse(entry.updatedAt) > Date.parse(existing.entry.updatedAt)
     ) {
+      existingEntries.set(relPath, { entry, wasOrphan: true });
+    }
+  }
+
+  for (const [relPath, { entry, wasOrphan }] of existingEntries.entries()) {
+    if (scannedByPath.has(relPath)) {
       nextPhotos[relPath] = clonePhotoEntry(entry);
     } else {
-      missingEntries.push({ oldPath: relPath, entry, wasOrphan: true });
+      missingEntries.push({ oldPath: relPath, entry, wasOrphan });
     }
   }
 

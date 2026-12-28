@@ -1021,6 +1021,73 @@ test('merge: reports accurate per-source counts', () => {
   });
 });
 
+test('merge: keeps duplicate paths in the local orphan classification', () => {
+  const local = makeRecord({
+    photos: {
+      'z.jpg': makePhotoEntry({ size: 7, lastModified: 7 }),
+    },
+    orphans: {
+      'a.jpg': makePhotoEntry({
+        rating: 3,
+        note: 'local orphan',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+  const remote = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 1,
+        note: 'remote photo',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+      'z.jpg': makePhotoEntry({ size: 7, lastModified: 7 }),
+    },
+  });
+
+  for (const merge of [mergeRecords, mergeRecordsForWrite]) {
+    const result = merge(local, remote).record;
+    assert.equal(result.photos['a.jpg'], undefined);
+    assert.equal(result.orphans['a.jpg'].note, 'local orphan');
+  }
+});
+
+test('merge: keeps duplicate paths in the local photo classification', () => {
+  const local = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 3,
+        note: 'local photo',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+    },
+  });
+  const remote = makeRecord({
+    photos: {},
+    orphans: {
+      'a.jpg': makePhotoEntry({
+        rating: 5,
+        note: 'remote orphan',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+
+  for (const merge of [mergeRecords, mergeRecordsForWrite]) {
+    const result = merge(local, remote).record;
+    assert.equal(result.photos['a.jpg'].note, 'remote orphan');
+    assert.equal(result.orphans['a.jpg'], undefined);
+  }
+});
+
 test('merge: counts records changed since last export timestamp', () => {
   assert.equal(UNEXPORTED_WARNING_THRESHOLD, 100);
 
@@ -1126,6 +1193,41 @@ test('merge: keeps records for scanned photos omitted from a filtered visible li
   assert.equal(result.record.orphans['hidden.jpg'], undefined);
 });
 
+test('merge(reconcile): collapses duplicate paths before reconnecting fingerprints', () => {
+  const record = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 1,
+        note: 'older photo',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+    },
+    orphans: {
+      'a.jpg': makePhotoEntry({
+        rating: 4,
+        note: 'newer orphan',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+
+  const result = reconcileRecords(record, [
+    { relPath: 'b.jpg', size: 100, lastModified: 1000 },
+  ]);
+
+  assert.deepEqual(
+    result.reconnected.map(({ from, to }) => ({ from, to })),
+    [{ from: 'a.jpg', to: 'b.jpg' }],
+  );
+  assert.equal(result.record.photos['b.jpg'].rating, 4);
+  assert.equal(result.record.photos['b.jpg'].note, 'newer orphan');
+  assert.equal(result.record.orphans['a.jpg'], undefined);
+});
+
 test('merge(write): carries a renamed record through a second rename', () => {
   const original = makeRecord({
     photos: {
@@ -1158,6 +1260,50 @@ test('merge(write): carries a renamed record through a second rename', () => {
   ]).record;
   assert.equal(renamedToC.photos['c.jpg'].rating, 5);
   assert.equal(renamedToC.photos['c.jpg'].note, 'keep this note');
+});
+
+test('merge(write): reconnects an orphan after another photo is saved', () => {
+  const disk = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 3,
+        note: 'keep this note',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+      'z.jpg': makePhotoEntry({
+        rating: 2,
+        size: 7,
+        lastModified: 7,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+    },
+  });
+  const session = reconcileRecords(disk, [
+    { relPath: 'z.jpg', size: 7, lastModified: 7 },
+  ]).record;
+  session.photos['z.jpg'] = makePhotoEntry({
+    rating: 5,
+    size: 7,
+    lastModified: 7,
+    updatedAt: '2026-12-23T02:00:00.000Z',
+  });
+
+  const merged = mergeRecords(session, disk).record;
+  const saved = mergeRecordsForWrite(session, disk).record;
+
+  for (const record of [merged, saved]) {
+    assert.equal(record.photos['a.jpg'], undefined);
+    assert.equal(record.orphans['a.jpg'].note, 'keep this note');
+  }
+
+  const reopened = reconcileRecords(saved, [
+    { relPath: 'z.jpg', size: 7, lastModified: 7 },
+    { relPath: 'b.jpg', size: 100, lastModified: 1000 },
+  ]).record;
+  assert.equal(reopened.photos['b.jpg'].rating, 3);
+  assert.equal(reopened.photos['b.jpg'].note, 'keep this note');
 });
 
 test('merge(write): preserves a distinct disk-only record', () => {
