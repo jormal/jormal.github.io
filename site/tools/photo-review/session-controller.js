@@ -413,9 +413,10 @@ export function createSessionController({
     photos,
     { askUnreadableSidecar, askAlbumCandidate, askRestoreBrowser },
   ) => {
-    await closeSession();
+    const closePromise = closeSession();
     const myToken = sessionToken;
     const isStale = () => myToken !== sessionToken;
+    await closePromise;
     if (isStale()) return { cancelled: true };
 
     const currentPhotoList = toPhotoList(photos);
