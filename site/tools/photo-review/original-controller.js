@@ -63,7 +63,7 @@ export function createOriginalController({
       return;
     }
     if (!result.ok || !result.bitmap) {
-      if (request.notify) onFailed?.(result.task.path, result.code);
+      if (request.requestInfo.notify) onFailed?.(result.task.path, result.code);
       request.resolve(null);
       return;
     }
@@ -74,16 +74,16 @@ export function createOriginalController({
     };
     records.set(result.task.path, record);
     releaseUnused();
-    if (request.notify) onReady?.(result.task.path, record);
+    if (request.requestInfo.notify) onReady?.(result.task.path, record);
     request.resolve(record);
   };
   const removeResultListener = workerPool?.subscribe(finishWasmRequest);
 
-  const requestWasm = (entry, requestGeneration, notify) =>
+  const requestWasm = (entry, requestGeneration, requestInfo) =>
     new Promise((resolve) => {
       wasmRequests.set(entry.relPath, {
         generation: requestGeneration,
-        notify,
+        requestInfo,
         resolve,
       });
       workerPool?.enqueue(
@@ -103,8 +103,13 @@ export function createOriginalController({
     if (!entry?.relPath) return null;
     const existing = records.get(entry.relPath);
     if (existing) return existing;
-    if (pending.has(entry.relPath)) return pending.get(entry.relPath);
+    const pendingRequest = pending.get(entry.relPath);
+    if (pendingRequest) {
+      pendingRequest.notify ||= notify;
+      return pendingRequest.promise;
+    }
     const requestGeneration = generation;
+    const requestInfo = { notify, promise: null };
     const task = (async () => {
       let url = null;
       try {
@@ -125,7 +130,7 @@ export function createOriginalController({
         };
         records.set(entry.relPath, record);
         releaseUnused();
-        if (notify) onReady?.(entry.relPath, record);
+        if (requestInfo.notify) onReady?.(entry.relPath, record);
         return record;
       } catch {
         if (url) URL.revokeObjectURL(url);
@@ -133,16 +138,17 @@ export function createOriginalController({
           return null;
         }
         if (!isHeicPath(entry.relPath) || !workerPool) {
-          if (requestGeneration === generation && notify)
+          if (requestGeneration === generation && requestInfo.notify)
             onFailed?.(entry.relPath, 'decode');
           return null;
         }
-        return requestWasm(entry, requestGeneration, notify);
+        return requestWasm(entry, requestGeneration, requestInfo);
       } finally {
         if (requestGeneration === generation) pending.delete(entry.relPath);
       }
     })();
-    pending.set(entry.relPath, task);
+    requestInfo.promise = task;
+    pending.set(entry.relPath, requestInfo);
     return task;
   };
 

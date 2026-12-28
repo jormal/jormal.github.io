@@ -1275,6 +1275,17 @@ function init() {
     session.closeSession();
   });
 
+  window.addEventListener('pageshow', (event) => {
+    if (
+      !event.persisted ||
+      state.screen !== 'workspace' ||
+      session.hasActiveSession()
+    ) {
+      return;
+    }
+    returnToLanding();
+  });
+
   void refreshRecentFolders();
 }
 
