@@ -10,6 +10,10 @@ function isTextInputElement(target) {
   );
 }
 
+function isSelectControl(target) {
+  return target instanceof Element && target.tagName === 'SELECT';
+}
+
 function isInteractiveControl(target) {
   if (!(target instanceof Element)) return false;
   return Boolean(
@@ -76,6 +80,11 @@ export function bindShortcuts({
     const modalOpen = Boolean(isModalOpen?.());
     const target = event.target;
     const isTextInput = isTextInputElement(target);
+    const isSelect = isSelectControl(target);
+    const isEscape = event.code === 'Escape' || event.key === 'Escape';
+
+    // Select controls retain their native key handling; Esc still exits the note view.
+    if (isSelect && !isEscape) return;
 
     if (
       !modalOpen &&
@@ -103,7 +112,7 @@ export function bindShortcuts({
     const view = getView();
     const action = resolveKeyAction(event, {
       view,
-      isTextInput,
+      isTextInput: isTextInput || isSelect,
       isModalOpen: modalOpen,
       singleKeyDisabled: Boolean(isSingleKeyDisabled?.()),
     });
