@@ -1,4 +1,4 @@
-import { mergeRecords } from './core/merge.js';
+import { mergeRecordsForWrite } from './core/merge.js';
 import { isRecordContentEqual } from './core/schema.js';
 import {
   capturePendingVersions,
@@ -56,7 +56,7 @@ async function readWritableDiskRecord(
 function prepareMergedWritePayload(ctx, diskRecord) {
   const capturedVersions = capturePendingVersions(ctx.record, ctx.pendingPaths);
   const merged = diskRecord
-    ? mergeRecords(ctx.record, diskRecord)
+    ? mergeRecordsForWrite(ctx.record, diskRecord)
     : { record: ctx.record, counts: null, orphanCounts: null };
 
   const writeNowIso = createNowIso();

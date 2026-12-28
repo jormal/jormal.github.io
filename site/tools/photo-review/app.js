@@ -238,15 +238,7 @@ function init() {
     },
     onRecordUpdated: () => {
       if (state.screen !== 'workspace') return;
-      const activePhoto = getActivePhoto();
-      if (activePhoto) {
-        panel.updatePhotoReview(
-          activePhoto.relPath,
-          session.getPhotoReview(activePhoto.relPath),
-          { readOnly: session.isReadOnly() },
-        );
-      }
-      stripGrid.refreshVisibleTiles();
+      refreshReviewsAfterRecordChange();
       renderStatusSnapshot(session.getStatusSnapshot());
     },
   });
@@ -560,6 +552,21 @@ function init() {
       { readOnly: session.isReadOnly() },
     );
   }
+  function refreshReviewsAfterRecordChange() {
+    ratingHistory.reset();
+    const refreshed = photoList.refreshRatings(getCurrentPhotoPath());
+    filterWorkspace.sync(refreshed, refreshed.activePath);
+    showCurrentPhoto();
+    const activePhoto = getActivePhoto();
+    if (activePhoto) {
+      panel.updatePhotoReview(
+        activePhoto.relPath,
+        session.getPhotoReview(activePhoto.relPath),
+        { readOnly: session.isReadOnly() },
+      );
+    }
+    stripGrid.refreshVisibleTiles();
+  }
   function updateViewButtons() {
     const isSingle = state.view === VIEWS.SINGLE;
     const isGrid = state.view === VIEWS.GRID;
@@ -870,19 +877,7 @@ function init() {
       return;
     }
 
-    ratingHistory.reset();
-    const refreshed = photoList.refreshRatings(getCurrentPhotoPath());
-    filterWorkspace.sync(refreshed, refreshed.activePath);
-    showCurrentPhoto();
-    const activePhoto = getActivePhoto();
-    if (activePhoto) {
-      panel.updatePhotoReview(
-        activePhoto.relPath,
-        session.getPhotoReview(activePhoto.relPath),
-        { readOnly: session.isReadOnly() },
-      );
-    }
-    stripGrid.refreshVisibleTiles();
+    refreshReviewsAfterRecordChange();
 
     if (!result.persisted) {
       renderStatusSnapshot(result.statusSnapshot);

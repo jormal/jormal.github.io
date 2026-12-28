@@ -18,6 +18,7 @@ import {
   UNEXPORTED_WARNING_THRESHOLD,
   countChangesSince,
   mergeRecords,
+  mergeRecordsForWrite,
   reconcileRecords,
 } from '../site/tools/photo-review/core/merge.js';
 import {
@@ -1123,6 +1124,230 @@ test('merge: keeps records for scanned photos omitted from a filtered visible li
   assert.equal(result.record.photos['hidden.jpg'].rating, 4);
   assert.equal(result.record.photos['hidden.jpg'].note, 'keep this note');
   assert.equal(result.record.orphans['hidden.jpg'], undefined);
+});
+
+test('merge(write): carries a renamed record through a second rename', () => {
+  const original = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 2,
+        note: 'keep this note',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+    },
+  });
+  const renamedToB = reconcileRecords(original, [
+    { relPath: 'b.jpg', size: 100, lastModified: 1000 },
+  ]).record;
+  renamedToB.photos['b.jpg'] = makePhotoEntry({
+    rating: 5,
+    note: 'keep this note',
+    size: 100,
+    lastModified: 1000,
+    updatedAt: '2026-12-23T02:00:00.000Z',
+  });
+
+  const saved = mergeRecordsForWrite(renamedToB, original).record;
+  assert.deepEqual(Object.keys(saved.photos), ['b.jpg']);
+  assert.deepEqual(Object.keys(saved.orphans), []);
+
+  const renamedToC = reconcileRecords(saved, [
+    { relPath: 'c.jpg', size: 100, lastModified: 1000 },
+  ]).record;
+  assert.equal(renamedToC.photos['c.jpg'].rating, 5);
+  assert.equal(renamedToC.photos['c.jpg'].note, 'keep this note');
+});
+
+test('merge(write): preserves a distinct disk-only record', () => {
+  const local = makeRecord({
+    photos: {
+      'b.jpg': makePhotoEntry({
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+  const disk = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+      'other.jpg': makePhotoEntry({
+        rating: 1,
+        size: 200,
+        lastModified: 2000,
+      }),
+    },
+  });
+
+  const saved = mergeRecordsForWrite(local, disk).record;
+  assert.equal(saved.photos['a.jpg'], undefined);
+  assert.equal(saved.photos['other.jpg'].rating, 1);
+  assert.equal(saved.photos['b.jpg'].rating, 4);
+});
+
+test('merge(write): applies a newer old-path disk update to the renamed path', () => {
+  const local = makeRecord({
+    photos: {
+      'b.jpg': makePhotoEntry({
+        rating: 2,
+        note: 'local',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+  const disk = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 5,
+        note: 'remote',
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T03:00:00.000Z',
+      }),
+    },
+  });
+
+  const saved = mergeRecordsForWrite(local, disk).record;
+  assert.equal(saved.photos['a.jpg'], undefined);
+  assert.equal(saved.orphans['a.jpg'], undefined);
+  assert.equal(saved.photos['b.jpg'].rating, 5);
+  assert.equal(saved.photos['b.jpg'].note, 'remote');
+});
+
+test('merge(write): keeps every path when disk-only rename candidates are ambiguous', () => {
+  const local = makeRecord({
+    photos: {
+      'b.jpg': makePhotoEntry({
+        rating: 4,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+  const disk = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 1,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+      'copy.jpg': makePhotoEntry({
+        rating: 2,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T03:00:00.000Z',
+      }),
+    },
+  });
+
+  const saved = mergeRecordsForWrite(local, disk).record;
+
+  assert.equal(saved.photos['a.jpg'].rating, 1);
+  assert.equal(saved.photos['b.jpg'].rating, 4);
+  assert.equal(saved.photos['copy.jpg'].rating, 2);
+});
+
+test('merge(write): keeps every path when local-only rename candidates are ambiguous', () => {
+  const local = makeRecord({
+    photos: {
+      'b.jpg': makePhotoEntry({
+        rating: 4,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+      'copy.jpg': makePhotoEntry({
+        rating: 2,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T03:00:00.000Z',
+      }),
+    },
+  });
+  const disk = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 1,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+    },
+  });
+
+  const saved = mergeRecordsForWrite(local, disk).record;
+
+  assert.equal(saved.photos['a.jpg'].rating, 1);
+  assert.equal(saved.photos['b.jpg'].rating, 4);
+  assert.equal(saved.photos['copy.jpg'].rating, 2);
+});
+
+test('merge(write): does not revive an old disk orphan after a rename', () => {
+  const local = makeRecord({
+    photos: {
+      'b.jpg': makePhotoEntry({
+        rating: 4,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+  const disk = makeRecord({
+    photos: {},
+    orphans: {
+      'a.jpg': makePhotoEntry({
+        rating: 1,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+    },
+  });
+
+  const saved = mergeRecordsForWrite(local, disk).record;
+
+  assert.equal(saved.photos['a.jpg'], undefined);
+  assert.equal(saved.photos['b.jpg'].rating, 4);
+  assert.equal(saved.orphans['a.jpg'], undefined);
+});
+
+test('merge(write): does not treat different fingerprints as a rename', () => {
+  const local = makeRecord({
+    photos: {
+      'b.jpg': makePhotoEntry({
+        rating: 4,
+        size: 100,
+        lastModified: 2000,
+        updatedAt: '2026-12-23T02:00:00.000Z',
+      }),
+    },
+  });
+  const disk = makeRecord({
+    photos: {
+      'a.jpg': makePhotoEntry({
+        rating: 1,
+        size: 100,
+        lastModified: 1000,
+        updatedAt: '2026-12-23T01:00:00.000Z',
+      }),
+    },
+  });
+
+  const saved = mergeRecordsForWrite(local, disk).record;
+
+  assert.equal(saved.photos['a.jpg'].rating, 1);
+  assert.equal(saved.photos['b.jpg'].rating, 4);
 });
 
 // ============================================================================

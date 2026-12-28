@@ -134,6 +134,68 @@ export function mergeRecords(localRecord, remoteRecord, options = {}) {
   };
 }
 
+function entryMapWithoutPaths(mapInput, excludedPaths) {
+  const entries = {};
+  for (const [path, entry] of normalizeEntryMap(mapInput).entries()) {
+    if (!excludedPaths.has(path)) entries[path] = clonePhotoEntry(entry);
+  }
+  return entries;
+}
+
+function addEntriesByFingerprint(entries, grouped) {
+  for (const [path, entry] of Object.entries(entries)) {
+    const fingerprint = createFingerprint(entry);
+    const matches = grouped.get(fingerprint);
+    if (matches) matches.push({ path, entry });
+    else grouped.set(fingerprint, [{ path, entry }]);
+  }
+}
+
+export function mergeRecordsForWrite(localRecord, remoteRecord) {
+  const localPhotos = normalizeEntryMap(localRecord.photos);
+  const remotePaths = new Set([
+    ...normalizeEntryMap(remoteRecord.photos).keys(),
+    ...normalizeEntryMap(remoteRecord.orphans).keys(),
+  ]);
+  const localCandidates = entryMapWithoutPaths(localRecord.photos, remotePaths);
+  const remoteCandidates = entryMapWithoutPaths(
+    remoteRecord.photos,
+    localPhotos,
+  );
+  const remoteOrphanCandidates = entryMapWithoutPaths(
+    remoteRecord.orphans,
+    localPhotos,
+  );
+  const localByFingerprint = new Map();
+  const remoteByFingerprint = new Map();
+  addEntriesByFingerprint(localCandidates, localByFingerprint);
+  addEntriesByFingerprint(remoteCandidates, remoteByFingerprint);
+  addEntriesByFingerprint(remoteOrphanCandidates, remoteByFingerprint);
+
+  const remotePhotos = entryMapWithoutPaths(remoteRecord.photos, new Set());
+  const remoteOrphans = entryMapWithoutPaths(remoteRecord.orphans, new Set());
+
+  for (const [fingerprint, localMatches] of localByFingerprint) {
+    const remoteMatches = remoteByFingerprint.get(fingerprint);
+    if (localMatches.length !== 1 || remoteMatches?.length !== 1) continue;
+
+    const [{ path: localPath, entry: localEntry }] = localMatches;
+    const [{ path: remotePath, entry: remoteEntry }] = remoteMatches;
+    delete remotePhotos[remotePath];
+    delete remoteOrphans[remotePath];
+
+    if (Date.parse(remoteEntry.updatedAt) > Date.parse(localEntry.updatedAt)) {
+      remotePhotos[localPath] = clonePhotoEntry(remoteEntry);
+    }
+  }
+
+  return mergeRecords(localRecord, {
+    ...remoteRecord,
+    photos: remotePhotos,
+    orphans: remoteOrphans,
+  });
+}
+
 export function countChangesSince(record, sinceIsoTimestamp = null) {
   if (!record || typeof record !== 'object') {
     throw new TypeError('record must be an object.');

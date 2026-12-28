@@ -309,6 +309,12 @@ export function createZoom({
       originalReady = false;
       hide();
     },
+    showLoading: () => {
+      controlsEl.hidden = true;
+      originalLoadingEl.hidden = false;
+      originalLoadingEl.textContent = ORIGINAL_LOADING_MESSAGE;
+      stageEl.classList.remove('is-pannable', 'is-dragging');
+    },
     reset: () => {
       displayedDimensions = null;
       originalReady = false;

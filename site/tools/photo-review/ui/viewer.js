@@ -114,6 +114,15 @@ export function createViewer({
     reportDisplayedSource(source);
     return true;
   };
+  const showLoading = () => {
+    zoom.clear({ remember: true });
+    imgEl.hidden = true;
+    imgEl.removeAttribute('src');
+    hideCanvas();
+    imgEl.alt = '';
+    errorCardEl.hidden = true;
+    zoom.showLoading();
+  };
   const updateNavButtons = (index, total) => {
     const hasPhotos = total > 0;
     prevBtnEl.disabled = !hasPhotos || index <= 0;
@@ -145,6 +154,7 @@ export function createViewer({
     captionEl.hidden = false;
     const source = originalReady ? original : thumbnail;
     if (hasDimensions(source)) showDisplayedSource(source);
+    else showLoading();
     onRequestOriginal?.(entry);
   };
   const showOriginal = (relPath, source) => {
