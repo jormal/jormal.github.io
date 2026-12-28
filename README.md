@@ -18,6 +18,12 @@ python3 -m http.server 8000 -d site
 node scripts/verify-static-site.mjs
 ```
 
+위키 구조와 문서 규칙은 다음 명령으로 확인합니다.
+
+```bash
+node scripts/verify-wiki.mjs
+```
+
 ## 저장소 구성
 
 - `site/`: GitHub Pages 배포 루트

@@ -13,6 +13,7 @@ application server, database, or required package manager.
 | --- | --- |
 | Serve locally | `python3 -m http.server 8000 -d site` |
 | Verify static-site invariants | `node scripts/verify-static-site.mjs` |
+| Verify wiki rules | `node scripts/verify-wiki.mjs` |
 
 Use the verification script before reporting a site or repository-configuration change
 complete. Run the local server and inspect the affected page in a browser when a change
@@ -60,7 +61,8 @@ requirement unless the user explicitly asks for it.
 - Before declaring work complete, run `node scripts/verify-static-site.mjs`; for visual
   changes, also inspect the affected page in a browser at a representative viewport.
 - Record durable project knowledge in `docs/wiki/kb/` and update its index and log under
-  the rules in [docs/wiki/README.md](docs/wiki/README.md).
+  the rules in [docs/wiki/README.md](docs/wiki/README.md); then run
+  `node scripts/verify-wiki.mjs`.
 
 ## Itinerary Candidate Records
 
@@ -125,5 +127,11 @@ requirement unless the user explicitly asks for it.
   exception is `docs/wiki/raw/`, which preserves external source material unmodified.
 - Keep code identifiers, paths, commands, and format tokens in their original form
   within Korean prose.
+- Before creating or editing a file under `docs/` or the root `README.md`, read its
+  applicable normative document in the current session: `docs/wiki/` →
+  `docs/wiki/README.md`, `docs/tickets/` → `docs/tickets/README.md`,
+  `docs/ticket-reviews/` → `docs/ticket-reviews/README.md`, and commit or PR titles →
+  `docs/commit-convention.md`. When delegating documentation work to another agent,
+  include the applicable normative-document path in the instruction.
 - Ticket rules are in [docs/tickets/README.md](docs/tickets/README.md); ticket-review
   rules are in [docs/ticket-reviews/README.md](docs/ticket-reviews/README.md).
