@@ -27,6 +27,29 @@ const UNEXPORTED_THRESHOLD_BANNER_MESSAGE =
 export const EXPORT_DONE_BANNER_MESSAGE = `내려받은 ${SIDECAR_FILENAME}을 사진 폴더 맨 위에 넣어 주세요.`;
 export const RECENT_FOLDER_READ_DENIED_MESSAGE =
   '폴더 읽기 권한이 거부되어 열 수 없습니다. 권한을 허용하거나 폴더 선택으로 다시 열어 주세요.';
+export const AUTO_ADVANCE_ON_MESSAGE = '자동 다음 켬';
+export const AUTO_ADVANCE_OFF_MESSAGE = '자동 다음 끔';
+export const SINGLE_KEY_DISABLED_ON_MESSAGE = '단일 키 단축키를 껐습니다.';
+export const SINGLE_KEY_DISABLED_OFF_MESSAGE = '단일 키 단축키를 켰습니다.';
+
+export function formatRatingAnnouncement(name, rating) {
+  return rating === null ? `${name} 별점 해제` : `${name} 별 ${rating}개`;
+}
+
+export function formatRatingConfirmation(name, rating) {
+  return rating === null ? `${name} 별점 해제` : `${name} ★${rating}`;
+}
+
+export function formatHistoryAnnouncement(name, rating, isRedo) {
+  const action = isRedo ? '다시 실행' : '실행 취소';
+  return rating === null
+    ? `${action}: ${name} 별점 해제`
+    : `${action}: ${name} 별 ${rating}개`;
+}
+
+export function formatFilterAnnouncement(count) {
+  return `필터 결과 ${count}장`;
+}
 
 const READ_ONLY_REASON_TEXT = Object.freeze({
   [READ_ONLY_REASONS.FUTURE_VERSION]:

@@ -17,11 +17,13 @@ export function getAppElements(root = document) {
     importRecordInput: root.getElementById('import-record-input'),
     retryPermissionBtn: root.getElementById('retry-permission-btn'),
     exportRecordBtn: root.getElementById('export-record-btn'),
+    helpBtn: root.getElementById('help-btn'),
     changeFolderBtn: root.getElementById('change-folder-btn'),
     statusBanner: root.getElementById('status-banner'),
     statusBannerMessage: root.getElementById('status-banner-message'),
     statusBannerActions: root.getElementById('status-banner-actions'),
     statusBannerClose: root.getElementById('status-banner-close'),
+    liveAnnouncer: root.getElementById('live-announcer'),
     confirmDialog: root.getElementById('confirm-dialog'),
     confirmDialogTitle: root.getElementById('confirm-dialog-title'),
     confirmDialogMessage: root.getElementById('confirm-dialog-message'),
@@ -83,6 +85,11 @@ export function getAppElements(root = document) {
     stageCaptionName: root.getElementById('stage-caption-name'),
     stageCaptionCounter: root.getElementById('stage-caption-counter'),
     stageCaptionOutside: root.getElementById('stage-caption-outside'),
+    ratingConfirmation: root.getElementById('rating-confirmation'),
+    ratingConfirmationMessage: root.getElementById(
+      'rating-confirmation-message',
+    ),
+    ratingConfirmationUndo: root.getElementById('rating-confirmation-undo'),
     stageOriginalLoading: root.getElementById('stage-original-loading'),
     stageZoomControls: root.getElementById('stage-zoom-controls'),
     stageZoomOut: root.getElementById('stage-zoom-out'),
@@ -105,6 +112,7 @@ export function getAppElements(root = document) {
     ),
     panelRatingValue: root.getElementById('panel-rating-value'),
     panelRatingClear: root.getElementById('panel-rating-clear'),
+    panelAutoAdvance: root.getElementById('panel-auto-advance'),
     panelNoteSection: root.getElementById('panel-note-section'),
     panelNoteInput: root.getElementById('panel-note-input'),
     panelEmpty: root.getElementById('panel-empty'),
@@ -133,5 +141,8 @@ export function getAppElements(root = document) {
     ratingSummaryCounts: Array.from(
       root.querySelectorAll('.pr-rating-summary-count'),
     ),
+    helpDialog: root.getElementById('help-dialog'),
+    helpCloseBtn: root.getElementById('help-close-btn'),
+    singleKeyDisabled: root.getElementById('single-key-disabled'),
   };
 }

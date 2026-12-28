@@ -100,6 +100,20 @@ import {
   resolveKeyAction,
 } from '../site/tools/photo-review/core/keymap.js';
 import {
+  DEFAULT_RATING_HISTORY_LIMIT,
+  createRatingHistory,
+  pushRatingChange,
+  redoRatingChange,
+  undoRatingChange,
+} from '../site/tools/photo-review/core/rating-history.js';
+import {
+  AUTO_ADVANCE_DELAY_MS,
+  cancelAutoAdvance,
+  consumeAutoAdvance,
+  createAutoAdvanceState,
+  scheduleAutoAdvance,
+} from '../site/tools/photo-review/core/auto-advance.js';
+import {
   MAX_CONCURRENT_HEIC,
   MAX_POOL_SIZE,
   MIN_POOL_SIZE,
@@ -179,6 +193,279 @@ function makeRecord(overrides = {}) {
     ...overrides,
   };
 }
+
+// ============================================================================
+// core/rating-history
+// ============================================================================
+
+test('rating history: supports multi-step undo and redo without mutating prior state', () => {
+  const initial = createRatingHistory();
+  const first = pushRatingChange(initial, {
+    relPath: 'IMG_0001.jpg',
+    previousRating: null,
+    nextRating: 3,
+  });
+  const second = pushRatingChange(first, {
+    relPath: 'IMG_0002.jpg',
+    previousRating: 2,
+    nextRating: 5,
+  });
+  const undone = undoRatingChange(second);
+  const twiceUndone = undoRatingChange(undone.history);
+  const redone = redoRatingChange(twiceUndone.history);
+
+  assert.equal(initial.undo.length, 0);
+  assert.equal(second.undo.length, 2);
+  assert.deepEqual(undone.change, {
+    relPath: 'IMG_0002.jpg',
+    previousRating: 2,
+    nextRating: 5,
+  });
+  assert.equal(undone.rating, 2);
+  assert.equal(twiceUndone.rating, null);
+  assert.equal(redone.rating, 3);
+  assert.equal(redone.history.redo.length, 1);
+});
+
+test('rating history: new changes clear redo, equal ratings are ignored, and empty stacks do nothing', () => {
+  const changed = pushRatingChange(createRatingHistory(), {
+    relPath: 'IMG_0001.jpg',
+    previousRating: null,
+    nextRating: 4,
+  });
+  const undone = undoRatingChange(changed);
+  const replaced = pushRatingChange(undone.history, {
+    relPath: 'IMG_0002.jpg',
+    previousRating: null,
+    nextRating: 2,
+  });
+  const same = pushRatingChange(replaced, {
+    relPath: 'IMG_0002.jpg',
+    previousRating: 2,
+    nextRating: 2,
+  });
+
+  assert.equal(replaced.redo.length, 0);
+  assert.equal(same, replaced);
+  assert.equal(undoRatingChange(createRatingHistory()).change, null);
+  assert.equal(redoRatingChange(createRatingHistory()).change, null);
+});
+
+test('rating history: initializes per session and retains only the configured stack limit', () => {
+  let history = createRatingHistory({ limit: 2 });
+  for (const rating of [1, 2, 3]) {
+    history = pushRatingChange(history, {
+      relPath: `IMG_${rating}.jpg`,
+      previousRating: null,
+      nextRating: rating,
+    });
+  }
+
+  assert.equal(DEFAULT_RATING_HISTORY_LIMIT > 0, true);
+  assert.deepEqual(
+    history.undo.map((change) => change.relPath),
+    ['IMG_2.jpg', 'IMG_3.jpg'],
+  );
+  assert.deepEqual(createRatingHistory(), {
+    limit: DEFAULT_RATING_HISTORY_LIMIT,
+    undo: [],
+    redo: [],
+  });
+});
+
+test('rating history: replays undone steps in forward redo order until exhausted', () => {
+  let history = createRatingHistory();
+  history = pushRatingChange(history, {
+    relPath: 'IMG_0001.jpg',
+    previousRating: null,
+    nextRating: 2,
+  });
+  history = pushRatingChange(history, {
+    relPath: 'IMG_0002.jpg',
+    previousRating: 1,
+    nextRating: 4,
+  });
+  history = pushRatingChange(history, {
+    relPath: 'IMG_0001.jpg',
+    previousRating: 2,
+    nextRating: null,
+  });
+
+  const undo1 = undoRatingChange(history);
+  const undo2 = undoRatingChange(undo1.history);
+  const undo3 = undoRatingChange(undo2.history);
+  const undo4 = undoRatingChange(undo3.history);
+
+  assert.deepEqual(
+    [undo1, undo2, undo3].map((step) => [step.change.relPath, step.rating]),
+    [
+      ['IMG_0001.jpg', 2],
+      ['IMG_0002.jpg', 1],
+      ['IMG_0001.jpg', null],
+    ],
+  );
+  assert.equal(undo4.change, null);
+
+  const redo1 = redoRatingChange(undo3.history);
+  const redo2 = redoRatingChange(redo1.history);
+  const redo3 = redoRatingChange(redo2.history);
+  const redo4 = redoRatingChange(redo3.history);
+
+  assert.deepEqual(
+    [redo1, redo2, redo3].map((step) => [step.change.relPath, step.rating]),
+    [
+      ['IMG_0001.jpg', 2],
+      ['IMG_0002.jpg', 4],
+      ['IMG_0001.jpg', null],
+    ],
+  );
+  assert.equal(redo4.change, null);
+  assert.equal(redo3.history.redo.length, 0);
+  assert.equal(redo3.history.undo.length, 3);
+});
+
+test('rating history: drops oldest entry past default limit and ignores unchanged null ratings', () => {
+  let history = createRatingHistory();
+  const totalPushes = DEFAULT_RATING_HISTORY_LIMIT + 2;
+  for (let index = 1; index <= totalPushes; index += 1) {
+    history = pushRatingChange(history, {
+      relPath: `IMG_${index}.jpg`,
+      previousRating: null,
+      nextRating: ((index - 1) % 5) + 1,
+    });
+  }
+
+  assert.equal(history.undo.length, DEFAULT_RATING_HISTORY_LIMIT);
+  assert.equal(history.undo[0].relPath, 'IMG_3.jpg');
+  assert.equal(
+    history.undo[history.undo.length - 1].relPath,
+    `IMG_${totalPushes}.jpg`,
+  );
+
+  const unchangedNull = pushRatingChange(history, {
+    relPath: 'IMG_1.jpg',
+    previousRating: null,
+    nextRating: null,
+  });
+  assert.equal(unchangedNull, history);
+
+  const afterUndo = undoRatingChange(history).history;
+  assert.equal(afterUndo.redo.length, 1);
+  const afterNewChange = pushRatingChange(afterUndo, {
+    relPath: 'IMG_NEW.jpg',
+    previousRating: 1,
+    nextRating: 5,
+  });
+  assert.equal(afterNewChange.redo.length, 0);
+  assert.equal(redoRatingChange(afterNewChange).change, null);
+});
+
+// ============================================================================
+// core/auto-advance
+// ============================================================================
+
+test('auto advance: creates a 150ms wait only for editable non-final star ratings', () => {
+  const base = {
+    autoAdvance: true,
+    rating: 4,
+    view: VIEWS.SINGLE,
+    noteFocused: false,
+    currentIndex: 1,
+    photoCount: 3,
+    relPath: 'IMG_0002.jpg',
+  };
+  const scheduled = scheduleAutoAdvance(createAutoAdvanceState(), base);
+
+  assert.deepEqual(scheduled.request, {
+    relPath: 'IMG_0002.jpg',
+    nextIndex: 2,
+    delayMs: AUTO_ADVANCE_DELAY_MS,
+  });
+  assert.equal(
+    scheduleAutoAdvance(createAutoAdvanceState(), {
+      ...base,
+      noteFocused: true,
+    }).request,
+    null,
+  );
+  assert.equal(
+    scheduleAutoAdvance(createAutoAdvanceState(), {
+      ...base,
+      autoAdvance: false,
+    }).request,
+    null,
+  );
+  assert.equal(
+    scheduleAutoAdvance(createAutoAdvanceState(), { ...base, rating: null })
+      .request,
+    null,
+  );
+  assert.equal(
+    scheduleAutoAdvance(createAutoAdvanceState(), { ...base, currentIndex: 2 })
+      .request,
+    null,
+  );
+  assert.equal(
+    scheduleAutoAdvance(createAutoAdvanceState(), {
+      ...base,
+      view: VIEWS.FILES,
+    }).request,
+    null,
+  );
+});
+
+test('auto advance: a navigation input cancels a wait so it can be consumed at most once', () => {
+  const scheduled = scheduleAutoAdvance(createAutoAdvanceState(), {
+    autoAdvance: true,
+    rating: 5,
+    view: VIEWS.GRID,
+    noteFocused: false,
+    currentIndex: 0,
+    photoCount: 2,
+    relPath: 'IMG_0001.jpg',
+  });
+  const cancelled = cancelAutoAdvance(scheduled.state);
+  const afterCancel = consumeAutoAdvance(cancelled);
+  const consumed = consumeAutoAdvance(scheduled.state);
+  const consumedAgain = consumeAutoAdvance(consumed.state);
+
+  assert.equal(afterCancel.request, null);
+  assert.equal(consumed.request.relPath, 'IMG_0001.jpg');
+  assert.equal(consumedAgain.request, null);
+  assert.equal(consumed.state.pending, null);
+  assert.equal(cancelled.pending, null);
+});
+
+test('auto advance: clears pending state and skips wait for every disallowed condition', () => {
+  const base = {
+    autoAdvance: true,
+    rating: 3,
+    view: VIEWS.SINGLE,
+    noteFocused: false,
+    currentIndex: 0,
+    photoCount: 3,
+    relPath: 'IMG_0001.jpg',
+  };
+  const active = scheduleAutoAdvance(createAutoAdvanceState(), base);
+  assert.equal(active.state.pending?.nextIndex, 1);
+
+  const disallowedCases = [
+    { label: 'disabled', overrides: { autoAdvance: false } },
+    { label: 'cleared rating null', overrides: { rating: null } },
+    { label: 'cleared rating zero', overrides: { rating: 0 } },
+    { label: 'files view', overrides: { view: VIEWS.FILES } },
+    { label: 'note focused', overrides: { noteFocused: true } },
+    { label: 'last photo', overrides: { currentIndex: 2 } },
+    { label: 'single photo', overrides: { currentIndex: 0, photoCount: 1 } },
+  ];
+
+  for (const { label, overrides } of disallowedCases) {
+    const next = scheduleAutoAdvance(active.state, { ...base, ...overrides });
+    assert.equal(next.request, null, label);
+    assert.equal(next.state.pending, null, label);
+    assert.equal(consumeAutoAdvance(next.state).request, null, label);
+  }
+});
 
 // ============================================================================
 // core/schema
@@ -2069,6 +2356,16 @@ test('keymap: ignores single keys in text inputs, modals, and when single-key sh
     resolveKeyAction({ code: 'KeyG', key: 'g' }, { singleKeyDisabled: true }),
     null,
   );
+  for (const event of [
+    { code: 'Space', key: ' ' },
+    { code: 'KeyA', key: 'a' },
+    { code: 'Digit5', key: '5' },
+    { code: 'Slash', key: '?', shiftKey: true },
+    { code: 'Minus', key: '-' },
+    { code: 'Backslash', key: '\\' },
+  ]) {
+    assert.equal(resolveKeyAction(event, { singleKeyDisabled: true }), null);
+  }
   assert.equal(
     resolveKeyAction(
       { code: 'ArrowRight', key: 'ArrowRight' },
@@ -2082,6 +2379,38 @@ test('keymap: ignores single keys in text inputs, modals, and when single-key sh
       { singleKeyDisabled: true },
     ),
     ACTIONS.UNDO,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'KeyZ', key: 'Z', ctrlKey: true, shiftKey: true },
+      { singleKeyDisabled: true },
+    ),
+    ACTIONS.REDO,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'Home', key: 'Home' },
+      { singleKeyDisabled: true },
+    ),
+    ACTIONS.FIRST_PHOTO,
+  );
+  assert.equal(
+    resolveKeyAction({ code: 'End', key: 'End' }, { singleKeyDisabled: true }),
+    ACTIONS.LAST_PHOTO,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'Enter', key: 'Enter' },
+      { view: VIEWS.GRID, singleKeyDisabled: true },
+    ),
+    ACTIONS.OPEN_SINGLE_VIEW,
+  );
+  assert.equal(
+    resolveKeyAction(
+      { code: 'Escape', key: 'Escape' },
+      { singleKeyDisabled: true },
+    ),
+    null,
   );
 });
 

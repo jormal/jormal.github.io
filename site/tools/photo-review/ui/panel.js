@@ -1,5 +1,9 @@
 import { MAX_RATING, MIN_RATING, isValidRating } from '../core/schema.js';
 import {
+  AUTO_ADVANCE_OFF_MESSAGE,
+  AUTO_ADVANCE_ON_MESSAGE,
+} from './messages.js';
+import {
   formatByteSize,
   formatDateTime,
   formatFolderCounts,
@@ -19,6 +23,7 @@ export function createInfoPanel({
   starButtons,
   ratingValueEl,
   ratingClearBtnEl,
+  autoAdvanceBtnEl,
   noteSectionEl,
   noteInputEl,
   emptyEl,
@@ -35,13 +40,14 @@ export function createInfoPanel({
   folderSummaryRowEl,
   folderSummaryEl,
   onRate,
+  onToggleAutoAdvance,
   onNoteCommit,
-  onReturnFocusToStage,
 }) {
   let activePhotoPath = null;
   let isEditable = false;
   let noteDirty = false;
   let noteTimerId = null;
+  let ratingStartedFromNote = false;
 
   const cancelNoteTimer = () => {
     if (noteTimerId !== null) {
@@ -118,13 +124,14 @@ export function createInfoPanel({
   };
 
   for (const button of starButtons) {
-    button.addEventListener('click', (event) => {
+    button.addEventListener('pointerdown', () => {
+      ratingStartedFromNote = document.activeElement === noteInputEl;
+    });
+    button.addEventListener('click', () => {
       if (!isEditable || !activePhotoPath) return;
       const selected = Number(button.dataset.rating);
-      onRate?.(selected);
-      if (event.detail > 0) {
-        onReturnFocusToStage?.();
-      }
+      onRate?.(selected, { noteFocused: ratingStartedFromNote });
+      ratingStartedFromNote = false;
     });
 
     button.addEventListener('keydown', (event) => {
@@ -152,13 +159,12 @@ export function createInfoPanel({
     });
   }
 
-  ratingClearBtnEl.addEventListener('click', (event) => {
+  ratingClearBtnEl.addEventListener('click', () => {
     if (!isEditable || !activePhotoPath) return;
-    onRate?.(null);
-    if (event.detail > 0) {
-      onReturnFocusToStage?.();
-    }
+    onRate?.(null, { noteFocused: document.activeElement === noteInputEl });
   });
+
+  autoAdvanceBtnEl.addEventListener('click', () => onToggleAutoAdvance?.());
 
   noteInputEl.addEventListener('input', () => {
     if (!isEditable || !activePhotoPath) return;
@@ -284,6 +290,13 @@ export function createInfoPanel({
     return true;
   };
 
+  const setAutoAdvance = (enabled) => {
+    autoAdvanceBtnEl.textContent = enabled
+      ? AUTO_ADVANCE_ON_MESSAGE
+      : AUTO_ADVANCE_OFF_MESSAGE;
+    autoAdvanceBtnEl.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+  };
+
   return {
     showPhoto,
     updatePhotoReview,
@@ -292,6 +305,7 @@ export function createInfoPanel({
     showEmpty,
     flushNote,
     focusNote,
+    setAutoAdvance,
   };
 }
 

@@ -30,6 +30,7 @@ export function bindShortcuts({
   isWorkspaceActive,
   getView,
   isModalOpen,
+  isSingleKeyDisabled,
   isPopoverOpen,
   onClosePopover,
   hasPhotos,
@@ -49,6 +50,11 @@ export function bindShortcuts({
   onToggleFilesView,
   onOpenSingleView,
   onRate,
+  onToggleAutoAdvance,
+  onUndo,
+  onRedo,
+  onToggleHelp,
+  onCloseModal,
   onFocusNote,
   onExitNote,
   onSaveNoteAndNext,
@@ -99,7 +105,7 @@ export function bindShortcuts({
       view,
       isTextInput,
       isModalOpen: modalOpen,
-      singleKeyDisabled: false,
+      singleKeyDisabled: Boolean(isSingleKeyDisabled?.()),
     });
 
     if (!action) return;
@@ -179,6 +185,24 @@ export function bindShortcuts({
           onOpenSingleView?.();
         }
         break;
+      case ACTIONS.TOGGLE_AUTO_ADVANCE:
+        event.preventDefault();
+        onToggleAutoAdvance?.();
+        break;
+      case ACTIONS.UNDO:
+        if (!canEditActivePhoto()) return;
+        event.preventDefault();
+        onUndo?.();
+        break;
+      case ACTIONS.REDO:
+        if (!canEditActivePhoto()) return;
+        event.preventDefault();
+        onRedo?.();
+        break;
+      case ACTIONS.TOGGLE_HELP:
+        event.preventDefault();
+        onToggleHelp?.();
+        break;
       case ACTIONS.FOCUS_NOTE:
         if (!canEditActivePhoto()) return;
         event.preventDefault();
@@ -234,7 +258,7 @@ export function bindShortcuts({
         if (view === VIEWS.SINGLE && onPanDown?.()) event.preventDefault();
         break;
       case ACTIONS.CLOSE_MODAL:
-        // Native <dialog> handles Escape via its cancel event.
+        onCloseModal?.();
         break;
       default:
         // Actions belonging to later stages are ignored without preventing defaults.

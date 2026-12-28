@@ -46,6 +46,7 @@ function hasRetainedOutOfFilterPhoto(state) {
 
 export function createPhotoListController({ getReview } = {}) {
   let allPhotos = [];
+  let photosByPath = new Map();
   let pathOrderedPhotos = [];
   let ratingsByPath = new Map();
   let viewState = normalizePhotoViewState();
@@ -112,6 +113,9 @@ export function createPhotoListController({ getReview } = {}) {
 
   const open = (photos, savedViewState, currentPath = null) => {
     allPhotos = Array.isArray(photos) ? photos : [];
+    photosByPath = new Map(
+      allPhotos.map((photo) => [normalizeRelativePath(photo.relPath), photo]),
+    );
     pathOrderedPhotos = sortPhotos(allPhotos, null, {
       field: SORT_FIELDS.PATH,
       order: SORT_ORDERS.ASC,
@@ -219,6 +223,7 @@ export function createPhotoListController({ getReview } = {}) {
     const itemIndex = items.findIndex(
       (item) => item.relPath === normalizedPath,
     );
+    if (matchesFilter && itemIndex < 0) return rebuild();
     let updatedItem = null;
     if (itemIndex >= 0) {
       updatedItem = {
@@ -236,12 +241,12 @@ export function createPhotoListController({ getReview } = {}) {
     return result({ summaryChanged: true, updatedItem });
   };
 
-  const onNavigate = (fromPath, toPath) => {
+  const onNavigate = (fromPath, toPath, { isAutoAdvance = false } = {}) => {
     const previousOutOfFilterState = outOfFilterState;
     outOfFilterState = updateOutOfFilterOnNavigate(outOfFilterState, {
       fromPath,
       toPath,
-      isAutoAdvance: false,
+      isAutoAdvance,
       fromMatchesFilter: matchesRatingFilter(
         ratingFor(getReview, fromPath),
         createRatingFilter(viewState),
@@ -271,6 +276,10 @@ export function createPhotoListController({ getReview } = {}) {
   return {
     open,
     getAllPhotos: () => allPhotos,
+    getPhotoByPath: (path) =>
+      typeof path === 'string'
+        ? (photosByPath.get(normalizeRelativePath(path)) ?? null)
+        : null,
     getRatingsByPath: () => ratingsByPath,
     getViewState: () => viewState,
     setFilter,

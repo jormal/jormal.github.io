@@ -114,3 +114,8 @@
 - `index.html`, `assets/`, `info/`를 `site/` 아래로 옮기고 `.github/workflows/deploy-pages.yml`의 업로드 경로를 `site`로 변경한 구조를 위키에 반영했다.
 - `plan-index-structure.md`, `encrypted-itinerary-payload.md`, `iberian-wine-guide.md`, `private-itinerary-planning.md`, `static-web-tools-project.md`와 `index.md`의 경로·배포 설명을 갱신했다.
 - 결정 페이지 `docs/wiki/kb/decisions/2026-12-23-site-layer.md`를 추가하고 색인에 등록했다.
+
+## [2026-12-24] ingest | 사진 리뷰어 저장소와 보존 범위
+
+- `photo-review.json`과 IndexedDB `photo-review-db`의 저장 위치, 보존 범위, 스키마·병합 규칙, 삭제 방법과 동시 편집 한계를 기록했다.
+- HEIC 디코더 및 정적 웹 도구 프로젝트 문서와 상호 참조하고 색인에 등록했다.

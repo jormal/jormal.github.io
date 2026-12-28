@@ -58,6 +58,18 @@ export function getFolderPath(relPath) {
   return slashIndex >= 0 ? normalized.slice(0, slashIndex) : '';
 }
 
+export function getAncestorFolderPaths(relPath) {
+  const folder = getFolderPath(relPath);
+  if (!folder) return [];
+  const ancestors = [];
+  let current = '';
+  for (const part of folder.split('/')) {
+    current = current ? `${current}/${part}` : part;
+    ancestors.push(current);
+  }
+  return ancestors;
+}
+
 export function createFingerprint(entry) {
   if (!entry || typeof entry !== 'object') {
     throw new TypeError(

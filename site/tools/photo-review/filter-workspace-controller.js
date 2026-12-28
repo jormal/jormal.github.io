@@ -17,6 +17,8 @@ export function createFilterWorkspaceController({
   ratingSummary,
   session,
   onShowCurrent,
+  onFilterChanged,
+  onBeforeChange,
 }) {
   const sync = (result, activePath = getCurrentPath()) => {
     const viewState = photoList.getViewState();
@@ -63,6 +65,7 @@ export function createFilterWorkspaceController({
       thumbnails.setPriorityOrder(items);
     }
     if (result.viewStateChanged) session.updateViewState(viewState);
+    if (result.viewStateChanged) onFilterChanged?.(result.matchedCount ?? 0);
   };
 
   const apply = (result, activePath) => {
@@ -71,26 +74,31 @@ export function createFilterWorkspaceController({
   };
 
   const toggle = (rating) => {
+    onBeforeChange?.();
     const result = photoList.toggleFilter(rating, getCurrentPath());
     apply(result, result.activePath);
   };
 
   const setMode = (mode) => {
+    onBeforeChange?.();
     const result = photoList.setFilterMode(mode, getCurrentPath());
     apply(result, result.activePath ?? getCurrentPath());
   };
 
   const toggleMode = () => {
+    onBeforeChange?.();
     const result = photoList.toggleFilterMode(getCurrentPath());
     apply(result, result.activePath ?? getCurrentPath());
   };
 
   const clear = () => {
+    onBeforeChange?.();
     const result = photoList.clear(getCurrentPath());
     apply(result, result.activePath ?? getCurrentPath());
   };
 
   const sort = (field) => {
+    onBeforeChange?.();
     const currentPath = getCurrentPath();
     apply(photoList.setSort(field), currentPath);
   };

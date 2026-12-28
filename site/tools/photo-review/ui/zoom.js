@@ -44,7 +44,6 @@ export function createZoom({
   };
   const hasViewportSize = (size = getViewportSize()) =>
     size.width > 0 && size.height > 0;
-  const focusStage = () => stageEl.focus({ preventScroll: true });
   const hide = () => {
     controlsEl.hidden = true;
     originalLoadingEl.hidden = true;
@@ -219,9 +218,8 @@ export function createZoom({
     [zoomFitBtnEl, fit],
     [zoomOneToOneBtnEl, oneToOne],
   ]) {
-    button.addEventListener('click', (event) => {
+    button.addEventListener('click', () => {
       callback();
-      if (event.detail > 0) focusStage();
     });
   }
   stageEl.addEventListener(

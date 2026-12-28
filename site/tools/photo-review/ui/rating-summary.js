@@ -14,12 +14,14 @@ export function createRatingSummary({
   onToggleRating,
   onSetMode,
   onSetSort,
-  onReturnFocusToStage,
 }) {
+  modeExactBtnEl.dataset.returnFocus = '';
+  modeAtLeastBtnEl.dataset.returnFocus = '';
+  sortSelectEl.dataset.returnFocus = '';
   for (const button of rowButtons) {
-    button.addEventListener('click', (event) => {
+    button.dataset.returnFocus = '';
+    button.addEventListener('click', () => {
       onToggleRating?.(Number(button.dataset.filterRating));
-      if (event.detail > 0) onReturnFocusToStage?.();
     });
   }
   modeExactBtnEl.addEventListener('click', () =>

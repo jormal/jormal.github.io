@@ -91,6 +91,7 @@ function createTileElement(photo, index, idPrefix, className, hasBoundary) {
   tileEl.setAttribute('role', 'option');
   tileEl.dataset.index = String(index);
   tileEl.dataset.path = photo.relPath;
+  tileEl.dataset.returnFocus = '';
 
   const surfaceEl = document.createElement('div');
   surfaceEl.className = 'pr-tile-surface';
@@ -149,7 +150,6 @@ export function createStripGrid({
   onSelectPhoto,
   onOpenPhoto,
   onViewportChange,
-  onReturnFocusToStage,
 }) {
   let photos = [];
   let rootName = '';
@@ -455,9 +455,8 @@ export function createStripGrid({
     onEmptyChange: (isEmpty) => {
       filmstripEl.hidden = isEmpty;
     },
-    onTileClick: (index, event) => {
+    onTileClick: (index) => {
       onSelectPhoto?.(index);
-      if (event.detail > 0) onReturnFocusToStage?.();
     },
   });
 
@@ -507,7 +506,7 @@ export function createStripGrid({
   const listByView = { [VIEWS.SINGLE]: stripList, [VIEWS.GRID]: gridList };
   const lists = [stripList, gridList];
 
-  const setGridSize = (nextSize, { focusGrid: shouldFocus = false } = {}) => {
+  const setGridSize = (nextSize) => {
     if (nextSize !== GRID_SIZES.SMALL && nextSize !== GRID_SIZES.MEDIUM) return;
     if (gridSize !== nextSize) {
       gridSize = nextSize;
@@ -517,14 +516,13 @@ export function createStripGrid({
         gridList.render({ force: true });
       }
     }
-    if (shouldFocus) focusGrid();
   };
 
-  gridSizeSBtnEl.addEventListener('click', (event) => {
-    setGridSize(GRID_SIZES.SMALL, { focusGrid: event.detail > 0 });
+  gridSizeSBtnEl.addEventListener('click', () => {
+    setGridSize(GRID_SIZES.SMALL);
   });
-  gridSizeMBtnEl.addEventListener('click', (event) => {
-    setGridSize(GRID_SIZES.MEDIUM, { focusGrid: event.detail > 0 });
+  gridSizeMBtnEl.addEventListener('click', () => {
+    setGridSize(GRID_SIZES.MEDIUM);
   });
 
   const setPhotos = ({

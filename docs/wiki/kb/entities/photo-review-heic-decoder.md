@@ -58,6 +58,7 @@ README는 실제 디코딩 경로에 필요하지 않아 포함하지 않는다.
 ## 관련 문서
 
 - [정적 웹 도구 프로젝트](../concepts/static-web-tools-project.md)
+- [사진 리뷰어 저장소와 보존 범위](photo-review-storage.md)
 
 ## 출처
 

@@ -2,10 +2,11 @@ import { getThumbnailAlbumKeyRange } from '../core/keys.js';
 import { countRatedEntries } from '../core/session.js';
 
 const DB_NAME = 'photo-review-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const ALBUMS_STORE = 'albums';
 const PROVISIONAL_KEYS_STORE = 'provisionalKeys';
 const THUMBS_STORE = 'thumbs';
+const PREFERENCES_STORE = 'preferences';
 
 export const MAX_RECENT_FOLDERS = 5;
 
@@ -44,6 +45,9 @@ function openStore() {
       }
       if (!db.objectStoreNames.contains(THUMBS_STORE)) {
         db.createObjectStore(THUMBS_STORE);
+      }
+      if (!db.objectStoreNames.contains(PREFERENCES_STORE)) {
+        db.createObjectStore(PREFERENCES_STORE);
       }
     };
 
@@ -142,6 +146,30 @@ export async function putAlbum(albumData) {
   await runTransaction(ALBUMS_STORE, 'readwrite', (store) =>
     store.put(albumData),
   );
+}
+
+export async function getPreference(key, fallback = null) {
+  if (typeof key !== 'string' || key.length === 0) return fallback;
+  try {
+    const value = await runTransaction(PREFERENCES_STORE, 'readonly', (store) =>
+      store.get(key),
+    );
+    return value === undefined ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function putPreference(key, value) {
+  if (typeof key !== 'string' || key.length === 0) return false;
+  try {
+    await runTransaction(PREFERENCES_STORE, 'readwrite', (store) =>
+      store.put(value, key),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Stage 3 album rows lack folderName, photoCount, ratedCount, and lastOpenedAt, so fall back to legacy fields.

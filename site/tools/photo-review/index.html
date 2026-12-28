@@ -106,6 +106,7 @@
         <button type="button" id="export-record-btn" class="pr-btn">
           내보내기
         </button>
+        <button type="button" id="help-btn" class="pr-btn">도움말</button>
         <button type="button" id="change-folder-btn" class="pr-btn">
           다른 폴더
         </button>
@@ -130,6 +131,8 @@
         ×
       </button>
     </div>
+
+    <div id="live-announcer" class="visually-hidden" aria-live="polite"></div>
 
     <main id="app-main" class="pr-main">
       <section
@@ -352,6 +355,7 @@
                 id="view-single-btn"
                 class="pr-seg-btn is-active"
                 aria-pressed="true"
+                data-return-focus
               >
                 한 장
               </button>
@@ -360,6 +364,7 @@
                 id="view-grid-btn"
                 class="pr-seg-btn"
                 aria-pressed="false"
+                data-return-focus
               >
                 격자
               </button>
@@ -368,6 +373,7 @@
                 id="view-files-btn"
                 class="pr-seg-btn"
                 aria-pressed="false"
+                data-return-focus
               >
                 파일
               </button>
@@ -384,6 +390,7 @@
                 id="grid-size-s-btn"
                 class="pr-seg-btn"
                 aria-pressed="false"
+                data-return-focus
               >
                 S
               </button>
@@ -392,6 +399,7 @@
                 id="grid-size-m-btn"
                 class="pr-seg-btn is-active"
                 aria-pressed="true"
+                data-return-focus
               >
                 M
               </button>
@@ -405,6 +413,7 @@
               type="button"
               id="context-filter-chip"
               class="pr-filter-chip"
+              data-return-focus
               hidden
             ></button>
             <span
@@ -427,6 +436,7 @@
                   id="stage-prev-btn"
                   class="pr-stage-nav pr-stage-nav-prev"
                   aria-label="이전 사진"
+                  data-return-focus
                 >
                   <span aria-hidden="true">‹</span>
                 </button>
@@ -479,6 +489,7 @@
                   id="stage-next-btn"
                   class="pr-stage-nav pr-stage-nav-next"
                   aria-label="다음 사진"
+                  data-return-focus
                 >
                   <span aria-hidden="true">›</span>
                 </button>
@@ -502,13 +513,34 @@
                 </div>
 
                 <div
+                  id="rating-confirmation"
+                  class="pr-rating-confirmation"
+                  hidden
+                >
+                  <span id="rating-confirmation-message"></span>
+                  <button
+                    type="button"
+                    id="rating-confirmation-undo"
+                    class="pr-btn pr-btn-compact"
+                    data-return-focus
+                  >
+                    실행 취소
+                  </button>
+                </div>
+
+                <div
                   id="stage-zoom-controls"
                   class="pr-stage-zoom-controls"
                   role="group"
                   aria-label="사진 확대와 축소"
                   hidden
                 >
-                  <button type="button" id="stage-zoom-out" aria-label="축소">
+                  <button
+                    type="button"
+                    id="stage-zoom-out"
+                    aria-label="축소"
+                    data-return-focus
+                  >
                     −
                   </button>
                   <span
@@ -516,13 +548,19 @@
                     class="pr-stage-zoom-label"
                     aria-live="polite"
                   ></span>
-                  <button type="button" id="stage-zoom-in" aria-label="확대">
+                  <button
+                    type="button"
+                    id="stage-zoom-in"
+                    aria-label="확대"
+                    data-return-focus
+                  >
                     +
                   </button>
                   <button
                     type="button"
                     id="stage-zoom-fit"
                     aria-label="화면에 맞춤"
+                    data-return-focus
                   >
                     맞춤
                   </button>
@@ -530,6 +568,7 @@
                     type="button"
                     id="stage-zoom-one-to-one"
                     aria-label="원본 크기 1:1"
+                    data-return-focus
                   >
                     1:1
                   </button>
@@ -574,6 +613,7 @@
                     type="button"
                     id="grid-empty-clear-btn"
                     class="pr-btn"
+                    data-return-focus
                     hidden
                   >
                     필터 해제
@@ -640,9 +680,19 @@
                   type="button"
                   id="panel-rating-clear"
                   class="pr-btn pr-btn-compact"
+                  data-return-focus
                   disabled
                 >
                   해제
+                </button>
+                <button
+                  type="button"
+                  id="panel-auto-advance"
+                  class="pr-btn pr-auto-advance"
+                  aria-pressed="true"
+                  data-return-focus
+                >
+                  자동 다음 켬
                 </button>
               </div>
             </div>
@@ -659,6 +709,7 @@
                 aria-checked="false"
                 aria-label="별 1개"
                 data-rating="1"
+                data-return-focus
               >
                 ☆
               </button>
@@ -669,6 +720,7 @@
                 aria-checked="false"
                 aria-label="별 2개"
                 data-rating="2"
+                data-return-focus
               >
                 ☆
               </button>
@@ -679,6 +731,7 @@
                 aria-checked="false"
                 aria-label="별 3개"
                 data-rating="3"
+                data-return-focus
               >
                 ☆
               </button>
@@ -689,6 +742,7 @@
                 aria-checked="false"
                 aria-label="별 4개"
                 data-rating="4"
+                data-return-focus
               >
                 ☆
               </button>
@@ -699,6 +753,7 @@
                 aria-checked="false"
                 aria-label="별 5개"
                 data-rating="5"
+                data-return-focus
               >
                 ☆
               </button>
@@ -890,6 +945,97 @@
             id="confirm-dialog-confirm"
             class="pr-btn pr-btn-primary"
           ></button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog
+      id="help-dialog"
+      class="pr-dialog pr-help-dialog"
+      aria-labelledby="help-dialog-title"
+    >
+      <div class="pr-dialog-body">
+        <div class="pr-dialog-heading">
+          <h2 id="help-dialog-title" class="pr-dialog-title">단축키 도움말</h2>
+          <button
+            type="button"
+            id="help-close-btn"
+            class="pr-btn pr-btn-compact"
+            aria-label="도움말 닫기"
+          >
+            닫기
+          </button>
+        </div>
+        <div class="pr-help-content">
+          <h3>탐색과 보기</h3>
+          <dl>
+            <dt><kbd>←</kbd> <kbd>→</kbd>, <kbd>K</kbd> <kbd>J</kbd></dt>
+            <dd>이전 / 다음 사진</dd>
+            <dt><kbd>Space</kbd> / <kbd>Shift</kbd>+<kbd>Space</kbd></dt>
+            <dd>다음 / 이전 사진</dd>
+            <dt><kbd>Home</kbd> / <kbd>End</kbd></dt>
+            <dd>처음 / 마지막 사진</dd>
+            <dt><kbd>[</kbd> / <kbd>]</kbd></dt>
+            <dd>이전 / 다음 폴더의 첫 사진</dd>
+            <dt><kbd>U</kbd> / <kbd>Shift</kbd>+<kbd>U</kbd></dt>
+            <dd>다음 / 이전 미평가 사진</dd>
+            <dt><kbd>G</kbd>, <kbd>L</kbd>, <kbd>Enter</kbd></dt>
+            <dd>격자, 파일 보기 전환 / 고른 사진 한 장 보기</dd>
+          </dl>
+          <h3>별점과 메모</h3>
+          <dl>
+            <dt><kbd>1</kbd>–<kbd>5</kbd>, <kbd>0</kbd></dt>
+            <dd>별점 지정 / 해제</dd>
+            <dt><kbd>A</kbd></dt>
+            <dd>자동 다음 이동 켬 / 끔</dd>
+            <dt><kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd></dt>
+            <dd>별점 변경 실행 취소</dd>
+            <dt><kbd>Shift</kbd>+<kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd></dt>
+            <dd>별점 변경 다시 실행</dd>
+            <dt>
+              <kbd>M</kbd>, <kbd>Esc</kbd>, <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd
+                >Enter</kbd
+              >
+            </dt>
+            <dd>메모로 이동, 메모에서 나가기, 저장 후 다음 사진</dd>
+          </dl>
+          <h3>줌과 필터</h3>
+          <dl>
+            <dt><kbd>Z</kbd>, 더블클릭</dt>
+            <dd>화면 맞춤 ↔ 100%</dd>
+            <dt><kbd>+</kbd> / <kbd>-</kbd>, 휠 / 드래그</dt>
+            <dd>확대 / 축소, 확대 상태에서 이동</dd>
+            <dt><kbd>Shift</kbd>+화살표</dt>
+            <dd>확대 상태에서 이동</dd>
+            <dt>
+              <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>5</kbd>, <kbd>Shift</kbd>+<kbd
+                >0</kbd
+              >
+            </dt>
+            <dd>별점 / 미평가 필터</dd>
+            <dt><kbd>E</kbd>, <kbd>\</kbd></dt>
+            <dd>같음 / 이상 전환, 필터 해제</dd>
+          </dl>
+          <h3>기타</h3>
+          <dl>
+            <dt><kbd>?</kbd></dt>
+            <dd>이 도움말 열기</dd>
+            <dt><kbd>Esc</kbd></dt>
+            <dd>도움말과 대화상자 닫기</dd>
+          </dl>
+          <label class="pr-help-check"
+            ><input type="checkbox" id="single-key-disabled" /> 단일 키 단축키
+            끄기</label
+          >
+          <p>
+            폴더 직접 저장에서는 폴더의 <code>photo-review.json</code>에
+            저장합니다. 그 밖의 브라우저에서는 이 브라우저에 보관하고 내보내기로
+            기록 파일을 만듭니다.
+          </p>
+          <p>
+            여러 브라우저나 기기에서 같은 폴더를 동시에 편집하는 것은 지원하지
+            않습니다. 한쪽 변경이 빠질 수 있습니다.
+          </p>
         </div>
       </div>
     </dialog>

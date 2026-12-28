@@ -182,13 +182,11 @@ export function createViewer({
     showDisplayedSource(source);
   };
 
-  prevBtnEl.addEventListener('click', (event) => {
+  prevBtnEl.addEventListener('click', () => {
     onPrev?.();
-    if (event.detail > 0) focusStage();
   });
-  nextBtnEl.addEventListener('click', (event) => {
+  nextBtnEl.addEventListener('click', () => {
     onNext?.();
-    if (event.detail > 0) focusStage();
   });
   emptyOpenBtn.addEventListener('click', () => {
     if (emptyOpenBtn.dataset.action === 'clear-filter') onClearFilter?.();
