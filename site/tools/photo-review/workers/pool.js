@@ -4,7 +4,7 @@ import {
   completeTask,
   createQueueState,
   dequeueNextTask,
-  enqueueTasks,
+  enqueueTasksWithResult,
   getPendingCount,
   listPendingTasks,
   reroutePendingHeicTasks,
@@ -73,7 +73,7 @@ export function createPhotoWorkerPool({ resolveFile } = {}) {
       } catch {
         // Ignore termination failures on an already-dead worker.
       }
-      slot.worker = spawnWorkerForSlot(slot, slotGeneration);
+      slot.worker = null;
       if (failedTask) {
         queueState = completeTask(queueState, failedTask);
         notify({ task: failedTask, ok: false, code: 'worker-crash', reason });
@@ -130,7 +130,15 @@ export function createPhotoWorkerPool({ resolveFile } = {}) {
     const slots = usesWasm ? heicSlots : thumbnailSlots;
     const limit = usesWasm ? maxHeicWorkers : poolSize;
     const idle = slots.find((slot) => !slot.busy);
-    if (idle) return idle;
+    if (idle) {
+      if (idle.worker) return { slot: idle, error: null };
+      try {
+        idle.worker = spawnWorkerForSlot(idle, generation);
+        return { slot: idle, error: null };
+      } catch (error) {
+        return { slot: null, error };
+      }
+    }
     if (slots.length >= limit) return null;
     const slot = {
       kind: usesWasm ? WORKER_KINDS.HEIC : WORKER_KINDS.THUMBNAIL,
@@ -139,9 +147,13 @@ export function createPhotoWorkerPool({ resolveFile } = {}) {
       currentTask: null,
       requestId: 0,
     };
-    slot.worker = spawnWorkerForSlot(slot, generation);
-    slots.push(slot);
-    return slot;
+    try {
+      slot.worker = spawnWorkerForSlot(slot, generation);
+      slots.push(slot);
+      return { slot, error: null };
+    } catch (error) {
+      return { slot: null, error };
+    }
   };
 
   const dispatch = async (slot, task, taskGeneration) => {
@@ -214,10 +226,23 @@ export function createPhotoWorkerPool({ resolveFile } = {}) {
     while (true) {
       const step = dequeueNextTask(queueState);
       if (!step.task) return;
-      const slot = getSlot(step.task.usesWasm);
-      if (!slot) return;
+      const slotResult = getSlot(step.task.usesWasm);
+      if (!slotResult) return;
+      if (!slotResult.slot) {
+        queueState = completeTask(step.state, step.task);
+        notify({
+          task: step.task,
+          ok: false,
+          code: 'worker-create',
+          reason:
+            slotResult.error instanceof Error
+              ? slotResult.error.message
+              : 'Failed to create photo worker.',
+        });
+        continue;
+      }
       queueState = step.state;
-      void dispatch(slot, step.task, taskGeneration);
+      void dispatch(slotResult.slot, step.task, taskGeneration);
     }
   }
 
@@ -225,7 +250,11 @@ export function createPhotoWorkerPool({ resolveFile } = {}) {
     if (!Array.isArray(tasks) || tasks.length === 0) return;
     const { accepted, rejected } = routeHeicTasks(tasks, decoderStatus());
     notifyDecoderUnavailable(rejected);
-    queueState = enqueueTasks(queueState, accepted, context);
+    const result = enqueueTasksWithResult(queueState, accepted, context);
+    queueState = result.state;
+    for (const task of result.dropped) {
+      notify({ task, ok: false, cancelled: true });
+    }
     if (getPendingCount(queueState) > 0) pump();
   };
   const reprioritize = (context) => {

@@ -142,7 +142,7 @@ export function createOriginalController({
             onFailed?.(entry.relPath, 'decode');
           return null;
         }
-        return requestWasm(entry, requestGeneration, requestInfo);
+        return await requestWasm(entry, requestGeneration, requestInfo);
       } finally {
         if (requestGeneration === generation) pending.delete(entry.relPath);
       }

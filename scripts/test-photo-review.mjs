@@ -132,6 +132,7 @@ import {
   dequeueNextTask,
   enqueueTask,
   enqueueTasks,
+  enqueueTasksWithResult,
   getPendingCount,
   listPendingTasks,
   reprioritizeQueue,
@@ -3284,6 +3285,38 @@ test('queue: reprioritizes on anchor move, demotes off-screen thumbs to P3, and 
       [PRIORITIES.P1, TASK_KINDS.THUMB, 'p15.heic'],
       [PRIORITIES.P3, TASK_KINDS.THUMB, 'p2.heic'],
     ],
+  );
+});
+
+test('queue: reports out-of-range tasks as dropped but not duplicate tasks', () => {
+  const context = {
+    anchorIndex: 0,
+    direction: 1,
+    visibleStart: 0,
+    visibleEnd: 1,
+    indexByPath: createPathIndex(['a.heic', 'b.heic', 'c.heic']),
+  };
+  const queuedTask = {
+    path: 'a.heic',
+    kind: TASK_KINDS.FULL,
+    usesWasm: true,
+  };
+  const outOfRangeTask = {
+    path: 'c.heic',
+    kind: TASK_KINDS.FULL,
+    usesWasm: true,
+  };
+  const state = enqueueTasks(createQueueState(), [queuedTask], context);
+  const result = enqueueTasksWithResult(
+    state,
+    [queuedTask, outOfRangeTask],
+    context,
+  );
+
+  assert.equal(getPendingCount(result.state), 1);
+  assert.deepEqual(
+    result.dropped.map((task) => task.key),
+    [createTaskKey('c.heic', TASK_KINDS.FULL)],
   );
 });
 

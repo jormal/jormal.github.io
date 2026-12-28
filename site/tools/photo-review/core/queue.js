@@ -298,13 +298,16 @@ function mergeSortedBucket(priority, existing, incoming) {
   return merged;
 }
 
-export function enqueueTasks(state, tasks, context = {}) {
-  if (!Array.isArray(tasks) || tasks.length === 0) return state;
+export function enqueueTasksWithResult(state, tasks, context = {}) {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    return { state, dropped: [] };
+  }
 
   const bounds = resolveContextBounds(context);
   const indexByPath = resolveIndexByPath(context);
   const incomingByPriority = [[], [], [], []];
   const nextPendingKeys = new Set(state.pendingKeys);
+  const dropped = [];
   let addedAny = false;
 
   for (const rawTask of tasks) {
@@ -329,7 +332,10 @@ export function enqueueTasks(state, tasks, context = {}) {
     };
 
     const evaluation = evaluateTask(baseTask, bounds, indexByPath);
-    if (!evaluation) continue;
+    if (!evaluation) {
+      dropped.push(baseTask);
+      continue;
+    }
 
     incomingByPriority[evaluation.priority].push(
       attachOrderFields(baseTask, evaluation),
@@ -338,7 +344,7 @@ export function enqueueTasks(state, tasks, context = {}) {
     addedAny = true;
   }
 
-  if (!addedAny) return state;
+  if (!addedAny) return { state, dropped };
 
   const nextBuckets = [
     mergeSortedBucket(0, state.buckets[0], incomingByPriority[0]),
@@ -348,10 +354,17 @@ export function enqueueTasks(state, tasks, context = {}) {
   ];
 
   return {
-    ...state,
-    buckets: nextBuckets,
-    pendingKeys: nextPendingKeys,
+    state: {
+      ...state,
+      buckets: nextBuckets,
+      pendingKeys: nextPendingKeys,
+    },
+    dropped,
   };
+}
+
+export function enqueueTasks(state, tasks, context = {}) {
+  return enqueueTasksWithResult(state, tasks, context).state;
 }
 
 export function enqueueTask(state, task, context = {}) {
