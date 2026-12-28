@@ -76,6 +76,9 @@ tags: [static-site, accessibility]
 모든 kb 페이지는 `## 출처` 섹션으로 끝난다. 외부 출처에는 제목, 저자, 발행일, URL, 수집일을,
 내부 출처에는 제목, 작성 주체, 확정일, 저장소 상대 경로나 commit hash를 기록한다.
 
+- 내부: 제목, 작성 주체, 확정일 YYYY-MM-DD, 저장소 상대 경로 또는 commit hash.
+- 외부: 제목, 저자, 발행일 또는 "발행일 미상", URL, 수집일 YYYY-MM-DD.
+
 ## Decision의 증분 기록
 
 - 확정 decision은 당시의 근거와 결론을 보존하는 추가 전용 기록이다. 과거 결론을 변경하거나
@@ -89,6 +92,7 @@ tags: [static-site, accessibility]
 ## LLM 규칙
 
 - kb 페이지를 만들거나 고칠 때마다 같은 변경에서 `index.md`와 `log.md`를 갱신한다.
+- kb를 고친 뒤 `node scripts/verify-wiki.mjs`를 실행한다.
 - 로그가 길어지면 필요한 구간만 `tail`이나 `rg`로 읽는다.
 - 하나의 원본이 여러 페이지에 영향을 주는 것은 정상이다. 기록 작업을 생략하지 않는다.
 - kb 페이지가 100개를 넘으면 로컬 마크다운 검색 도구 도입을 사용자에게 제안한다.

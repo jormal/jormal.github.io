@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-23
+updated: 2026-12-28
 tags: [plan-index, private-itinerary, information-architecture]
 ---
 
@@ -38,7 +38,4 @@ site/info/
 
 ## 출처
 
-- 제목: 사용자 요청 - 여러 계획의 분리된 정보 구조
-- 작성 주체: User and Codex
-- 확정일: 2026-08-17
-- 저장소 경로: `docs/wiki/kb/entities/plan-index-structure.md`
+- 내부: 사용자 요청 - 여러 계획의 분리된 정보 구조, User and Codex, 2026-08-17, `docs/wiki/kb/entities/plan-index-structure.md`.

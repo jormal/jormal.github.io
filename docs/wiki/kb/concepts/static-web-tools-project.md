@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-24
+updated: 2026-12-28
 tags: [static-site, github-pages, browser-tools]
 ---
 
@@ -31,6 +31,13 @@ tags: [static-site, github-pages, browser-tools]
 - GitHub Pages 설정의 게시 원본은 `GitHub Actions`로 선택해야 한다.
 - `private/`는 Git에서 제외하며, 평문 계획 원본처럼 배포하면 안 되는 파일을 둔다. 정적 사이트 검증은 `site/` 아래의 HTML만 검사하며 `private/`의 평문 최신성과 비추적 상태를 별도로 확인한다.
 
+## 홈 링크 목록
+
+`site/index.html`은 소개 문구와 스크립트가 없고 링크 목록만 있는 홈 인덱스다. 목록 컨테이너
+`.home-index-list`에는 `info/`와 `tools/photo-review/`로 가는 상대 경로 링크가 있으며,
+공유 스타일시트 `site/assets/itinerary.css`의 `home-index-*` 규칙이 이 목록을 꾸민다. 새
+페이지나 도구를 홈에서 접근하게 할 때는 이 목록에 항목을 추가한다.
+
 ## 영향 범위
 
 - 새 기능은 정적 웹 페이지에서 접근 가능한 도구 형태로 설계한다.
@@ -41,16 +48,12 @@ tags: [static-site, github-pages, browser-tools]
 
 - [LLM 위키 개념](../../about.md)
 - [배포 페이지의 site/ 계층 이동](../decisions/2026-12-23-site-layer.md)
+- [사진 리뷰어](../entities/photo-review-tool.md)
 - [사진 리뷰어 HEIC 디코더](../entities/photo-review-heic-decoder.md)
 - [사진 리뷰어 저장소와 보존 범위](../entities/photo-review-storage.md)
 
 ## 출처
 
-- 제목: 사용자 요청 - 정적 웹 도구 프로젝트 방향성 기록
-- 작성자: User
-- 확정일: 2026-05-22
-- 저장소 경로: `docs/wiki/kb/concepts/static-web-tools-project.md`
-- 제목: GitHub Pages 배포 워크플로
-- 작성자: Codex
-- 확정일: 2026-08-20
-- 저장소 경로: `.github/workflows/deploy-pages.yml`
+- 내부: 사용자 요청 - 정적 웹 도구 프로젝트 방향성 기록, User, 2026-05-22, `docs/wiki/kb/concepts/static-web-tools-project.md`.
+- 내부: GitHub Pages 배포 워크플로, Codex, 2026-08-20, `.github/workflows/deploy-pages.yml`.
+- 내부: 홈 링크 목록, 구현 담당, 2026-12-28, `site/index.html`, `site/assets/itinerary.css`.

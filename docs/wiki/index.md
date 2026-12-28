@@ -10,6 +10,7 @@
 - [여러 계획을 분리하는 정보 구조](kb/entities/plan-index-structure.md) - `site/info/plan/` 인덱스와 계획별 하위 경로를 분리해 공개 초안과 비공개 상세 정보가 섞이지 않게 하는 규칙이다.
 - [암호화된 일정 데이터 발행 방식](kb/entities/encrypted-itinerary-payload.md) - 일정과 미렌더링 계획 원칙의 비추적 원본을 AES-GCM 암호문으로 발행하는 흐름을 정의한다.
 - [이베리아 여행 도시별 와인 노트](kb/entities/iberian-wine-guide.md) - 공개 계획 페이지의 도시별 와인 섹션 구성, 취향 기준, 후보 기록·사진 규칙을 정리한다.
+- [사진 리뷰어](kb/entities/photo-review-tool.md) - 브라우저에서 로컬 사진 폴더의 별점·메모를 관리하는 도구의 기능, 단축키, 모듈 구조와 한계를 정리한다.
 - [사진 리뷰어 HEIC 디코더](kb/entities/photo-review-heic-decoder.md) - 네이티브 우선·WASM 대체 디코더의 포함 범위, 라이선스, 실패와 롤백 방식을 기록한다.
 - [사진 리뷰어 저장소와 보존 범위](kb/entities/photo-review-storage.md) - `photo-review.json`과 IndexedDB의 역할, 기록 형식, 삭제와 동시 편집 한계를 정리한다.
 

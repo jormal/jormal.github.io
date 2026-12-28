@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-23
+updated: 2026-12-28
 tags: [iberian-passage, wine, public-content, images]
 ---
 
@@ -49,11 +49,6 @@ tags: [iberian-passage, wine, public-content, images]
 
 ## 출처
 
-- 제목: 스페인·포르투갈 와인 가이드 | 병 사진 포함 실전판 (Google Docs PDF)
-  - 작성 주체: 사용자 제공
-  - 수집일: 2026-10-23
-- 제목: ChatGPT 공유 대화 "까바 추천과 가격"
-  - URL: https://chatgpt.com/share/6adb0c0e-177c-83ec-acfe-37f8b897a44f
-  - 수집일: 2026-10-23
-  - 용도: 취향 요약과 사진 후보 URL
-- 와인별 사진 출처: 페이지의 `사진 출처` 목록 (2026-10-23 수집)
+- 외부: 스페인·포르투갈 와인 가이드 | 병 사진 포함 실전판 (Google Docs PDF), 저자 미상, 발행일 미상, URL 미상, 수집일 2026-10-23.
+- 외부: ChatGPT 공유 대화 "까바 추천과 가격", 저자 미상, 발행일 미상, https://chatgpt.com/share/6adb0c0e-177c-83ec-acfe-37f8b897a44f, 수집일 2026-10-23.
+- 내부: 와인별 사진 출처 목록, 작성 주체 미상, 2026-10-23, `site/info/plan/iberian-passage-2026/index.html`.

@@ -5,7 +5,7 @@
 - 엔트리 형식: `## [YYYY-MM-DD] {ingest|query|lint} | {title}`
 - 정렬: 오래된 엔트리가 위에 오고, 최신 엔트리가 아래에 온다.
 - 추가 위치: 새 엔트리는 항상 파일 끝에 추가한다.
-- 상세 규칙: [`docs/wiki/README.md`](README.md)를 따른다.
+- 상세 규칙: [위키 운영 규칙](README.md)을 따른다.
 
 ## [2026-05-22] query | 정적 웹 도구 프로젝트 방향성 기록
 
@@ -70,7 +70,7 @@
 - 일반 숙소 조사·동선 판단 원칙을 `private-itinerary-planning.md`로 이관했다.
 - 임시 조사 자료 전용 문서는 위키에서 제외했다.
 
-## [2026-10-19] update | 복호화 일정의 목차·접기·여행 순서 정렬
+## [2026-10-19] ingest | 복호화 일정의 목차·접기·여행 순서 정렬
 
 - `unlock.js`에 목차, 섹션·예약 완료 시간표 접기, 도시 순서 정렬(Helsinki 포함)을 추가하고
   `encrypted-itinerary-payload.md`에 렌더링 규칙을 기록했다.
@@ -104,18 +104,33 @@
 - 비공개 요약 일정을 하루 한 행(일차·도시·숙소·일정·고정 시각)으로 다시 쓰고, `unlock.js`가 도시 색·항목 단위
   줄바꿈·시각 정렬·후보 표시를 덧붙이도록 했다. 디자인 검토 의견(줄바꿈, 박수 표기, 대비, 모바일 구분선)을 반영했다.
 
-## [2026-12-24] ingest | 사진 리뷰어 HEIC 디코더
-
-- `libheif-js@1.23.7`의 내장 WASM ESM 엔트리를 사진 리뷰어에 원본 그대로 포함하고, 파일 범위·라이선스·외부 요청 없음·실패와 롤백 동작을 기록했다.
-- 합성 HEIC 측정값만 있으며 Firefox와 실제 아이폰 촬영본은 확인하지 못한 한계를 함께 남겼다.
-
 ## [2026-12-23] ingest | 배포 페이지의 site/ 계층 이동
 
 - `index.html`, `assets/`, `info/`를 `site/` 아래로 옮기고 `.github/workflows/deploy-pages.yml`의 업로드 경로를 `site`로 변경한 구조를 위키에 반영했다.
 - `plan-index-structure.md`, `encrypted-itinerary-payload.md`, `iberian-wine-guide.md`, `private-itinerary-planning.md`, `static-web-tools-project.md`와 `index.md`의 경로·배포 설명을 갱신했다.
 - 결정 페이지 `docs/wiki/kb/decisions/2026-12-23-site-layer.md`를 추가하고 색인에 등록했다.
 
+## [2026-12-24] ingest | 사진 리뷰어 HEIC 디코더
+
+- `libheif-js@1.23.7`의 내장 WASM ESM 엔트리를 사진 리뷰어에 원본 그대로 포함하고, 파일 범위·라이선스·외부 요청 없음·실패와 롤백 동작을 기록했다.
+- 합성 HEIC 측정값만 있으며 Firefox와 실제 아이폰 촬영본은 확인하지 못한 한계를 함께 남겼다.
+
 ## [2026-12-24] ingest | 사진 리뷰어 저장소와 보존 범위
 
 - `photo-review.json`과 IndexedDB `photo-review-db`의 저장 위치, 보존 범위, 스키마·병합 규칙, 삭제 방법과 동시 편집 한계를 기록했다.
 - HEIC 디코더 및 정적 웹 도구 프로젝트 문서와 상호 참조하고 색인에 등록했다.
+
+## [2026-12-28] ingest | 사진 리뷰어와 홈 링크 목록
+
+- 사진 리뷰어의 기능, 단축키, 모듈 구조, 확인 방법과 코드에서 확인한 한계를 엔티티 페이지로 추가하고 관련 문서와 색인에 연결했다.
+- `site/index.html`의 링크 목록 구조와 새 도구·페이지를 추가할 때 `.home-index-list`에 항목을 더하는 규칙을 정적 웹 도구 프로젝트 문서에 기록했다.
+
+## [2026-12-28] lint | 사진 리뷰어 저장소 모순과 로그 순서 정정
+
+- 마지막 위치의 IndexedDB와 `photo-review.json` 저장 시점을 구분하고, 필터·정렬 보기 상태가 `albums.viewState`에만 남는다는 내용으로 저장소 문서를 바로잡았다.
+- 2026-12-24 HEIC 디코더 로그를 2026-12-23 항목 아래로 옮겨 시간순 정렬을 복구했다.
+
+## [2026-12-28] lint | 위키 규범 형식 통일과 자동 점검 추가
+
+- 모든 kb 페이지의 출처를 한 줄 형식으로 통일하고, 누락된 필수 출처 정보를 `미상`으로 기록했다.
+- 위키 구조, 출처, 링크, 색인, 로그 규칙을 검사하는 `scripts/verify-wiki.mjs`를 추가했다.

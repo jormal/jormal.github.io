@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-23
+updated: 2026-12-28
 tags: [static-site, github-pages, repository-layout]
 ---
 
@@ -41,7 +41,4 @@ GitHub Pages로 배포되는 웹 페이지(`index.html`, `assets/`, `info/`)를 
 
 ## 출처
 
-- 제목: 사용자 요청 - 배포 페이지의 `site/` 계층 이동
-- 작성 주체: User
-- 확정일: 2026-12-23
-- 저장소 경로: `.github/workflows/deploy-pages.yml`, `scripts/verify-static-site.mjs`
+- 내부: 사용자 요청 - 배포 페이지의 `site/` 계층 이동, User, 2026-12-23, `.github/workflows/deploy-pages.yml`, `scripts/verify-static-site.mjs`.

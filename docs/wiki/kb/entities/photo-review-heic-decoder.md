@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-24
+updated: 2026-12-28
 tags: [photo-review, heic, wasm, dependency, license]
 ---
 
@@ -57,12 +57,13 @@ README는 실제 디코딩 경로에 필요하지 않아 포함하지 않는다.
 
 ## 관련 문서
 
+- [사진 리뷰어](photo-review-tool.md)
 - [정적 웹 도구 프로젝트](../concepts/static-web-tools-project.md)
 - [사진 리뷰어 저장소와 보존 범위](photo-review-storage.md)
 
 ## 출처
 
-- 내부: 사진 리뷰어 HEIC 구현, 2026-12-24, `site/tools/photo-review/vendor/libheif/README.md`.
+- 내부: 사진 리뷰어 HEIC 구현, 구현 담당, 2026-12-24, `site/tools/photo-review/vendor/libheif/README.md`.
 - 내부: 단계 0 스파이크 측정, 검증 담당, 2026-12-23, `.plan-review/ISSUE-001-01-PhotoReview/spike/measurements/SUMMARY.md`.
 - 외부: libheif 저장소, strukturag, 발행일 미상, https://github.com/strukturag/libheif, 수집일 2026-12-24.
 - 외부: libde265 README 및 COPYING, strukturag, 발행일 미상, https://github.com/strukturag/libde265, 수집일 2026-12-24.

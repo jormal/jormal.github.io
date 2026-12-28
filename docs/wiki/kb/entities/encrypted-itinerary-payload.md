@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-23
+updated: 2026-12-28
 tags: [web-crypto, encrypted-itinerary, private-itinerary]
 ---
 
@@ -81,7 +81,4 @@ private/{plan}.principles.md (Git 비추적 계획 원칙 평문)
 
 ## 출처
 
-- 제목: 사용자 요청 - 정적 사이트에서 비공개 일정 암호화
-- 작성 주체: User and Codex
-- 확정일: 2026-08-17
-- 저장소 경로: `docs/wiki/kb/entities/encrypted-itinerary-payload.md`
+- 내부: 사용자 요청 - 정적 사이트에서 비공개 일정 암호화, User and Codex, 2026-08-17, `docs/wiki/kb/entities/encrypted-itinerary-payload.md`.

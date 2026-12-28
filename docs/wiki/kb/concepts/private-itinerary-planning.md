@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-23
+updated: 2026-12-28
 tags: [private-itinerary, static-site, travel-planning, web-crypto]
 ---
 
@@ -67,12 +67,5 @@ tags: [private-itinerary, static-site, travel-planning, web-crypto]
 
 ## 출처
 
-- 제목: 사용자 요청 - 비공개 신혼여행 일정의 초안과 구체화 방식
-- 작성 주체: User and Codex
-- 확정일: 2026-08-17
-- 저장소 경로: `docs/wiki/kb/concepts/private-itinerary-planning.md`
-
-- 제목: 사용자 요청 - 숙소 조사 원칙(2026-09-09) 정리
-- 작성 주체: User and Claude
-- 확정일: 2026-10-02
-- 저장소 경로: `docs/wiki/kb/concepts/private-itinerary-planning.md`
+- 내부: 사용자 요청 - 비공개 신혼여행 일정의 초안과 구체화 방식, User and Codex, 2026-08-17, `docs/wiki/kb/concepts/private-itinerary-planning.md`.
+- 내부: 사용자 요청 - 숙소 조사 원칙(2026-09-09) 정리, User and Claude, 2026-10-02, `docs/wiki/kb/concepts/private-itinerary-planning.md`.
