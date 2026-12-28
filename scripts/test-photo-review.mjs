@@ -1089,6 +1089,47 @@ test('merge: keeps duplicate paths in the local photo classification', () => {
   }
 });
 
+test('merge: keeps many overlapping paths in the local orphan classification', () => {
+  const paths = Array.from(
+    { length: 2_000 },
+    (_, index) => `overlap/${index}.jpg`,
+  );
+  const local = makeRecord({
+    photos: {},
+    orphans: Object.fromEntries(
+      paths.map((path) => [
+        path,
+        makePhotoEntry({
+          note: `local ${path}`,
+          updatedAt: '2026-12-23T02:00:00.000Z',
+        }),
+      ]),
+    ),
+  });
+  const remote = makeRecord({
+    photos: Object.fromEntries(
+      paths.map((path) => [
+        path,
+        makePhotoEntry({
+          note: `remote ${path}`,
+          updatedAt: '2026-12-23T01:00:00.000Z',
+        }),
+      ]),
+    ),
+  });
+
+  for (const merge of [mergeRecords, mergeRecordsForWrite]) {
+    const result = merge(local, remote).record;
+    assert.deepEqual(Object.keys(result.photos), []);
+    assert.equal(Object.keys(result.orphans).length, paths.length);
+    assert.equal(result.orphans['overlap/0.jpg'].note, 'local overlap/0.jpg');
+    assert.equal(
+      result.orphans['overlap/1999.jpg'].note,
+      'local overlap/1999.jpg',
+    );
+  }
+});
+
 test('merge: counts records changed since last export timestamp', () => {
   assert.equal(UNEXPORTED_WARNING_THRESHOLD, 100);
 

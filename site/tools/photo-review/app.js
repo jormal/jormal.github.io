@@ -446,7 +446,7 @@ function init() {
     gridEmptyClearBtnEl: el.gridEmptyClearBtn,
     ratingSummary,
     session,
-    onShowCurrent: () => showCurrentPhoto(),
+    onShowCurrent: () => showCurrentView(),
     onFilterChanged: (count) =>
       announcer.announce(formatFilterAnnouncement(count)),
     onBeforeChange: () => ratingHistory.cancelAutoAdvance(),
@@ -556,7 +556,7 @@ function init() {
     ratingHistory.reset();
     const refreshed = photoList.refreshRatings(getCurrentPhotoPath());
     filterWorkspace.sync(refreshed, refreshed.activePath);
-    showCurrentPhoto();
+    showCurrentView();
     const activePhoto = getActivePhoto();
     if (activePhoto) {
       panel.updatePhotoReview(
@@ -595,6 +595,13 @@ function init() {
       thumbnail: thumbnails.getThumbnailState(photo.relPath),
       original: originals.get(photo.relPath),
     });
+  }
+  function showCurrentView() {
+    if (state.view === VIEWS.FILES) {
+      handleSelectTreeRow(fileTree.getSelectedRow());
+    } else {
+      showCurrentPhoto();
+    }
   }
   function goToPhotoIndex(nextIndex, { isAutoAdvance = false } = {}) {
     ratingHistory.cancelAutoAdvance();

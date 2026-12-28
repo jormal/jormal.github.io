@@ -76,10 +76,10 @@ function mergeEntryMaps(localMapInput, remoteMapInput) {
   return { merged, counts };
 }
 
-function getEntriesAtPath(record, relPath) {
+function getEntriesAtPath(entryMaps, relPath) {
   const entries = [];
-  for (const map of [record.photos, record.orphans]) {
-    const entry = normalizeEntryMap(map).get(relPath);
+  for (const map of [entryMaps.photos, entryMaps.orphans]) {
+    const entry = map.get(relPath);
     if (entry) entries.push(entry);
   }
   return entries;
@@ -96,20 +96,29 @@ function getLatestEntry(entries) {
 }
 
 function deduplicateMergedPaths(photos, orphans, localRecord, remoteRecord) {
+  const localMaps = {
+    photos: normalizeEntryMap(localRecord.photos),
+    orphans: normalizeEntryMap(localRecord.orphans),
+  };
+  const remoteMaps = {
+    photos: normalizeEntryMap(remoteRecord.photos),
+    orphans: normalizeEntryMap(remoteRecord.orphans),
+  };
+
   for (const relPath of Object.keys(photos)) {
     if (!Object.prototype.hasOwnProperty.call(orphans, relPath)) continue;
 
-    const localEntries = getEntriesAtPath(localRecord, relPath);
-    const remoteEntries = getEntriesAtPath(remoteRecord, relPath);
+    const localEntries = getEntriesAtPath(localMaps, relPath);
+    const remoteEntries = getEntriesAtPath(remoteMaps, relPath);
     const entry = getLatestEntry([...localEntries, ...remoteEntries]);
-    const localOrphans = normalizeEntryMap(localRecord.orphans);
-    const localPhotos = normalizeEntryMap(localRecord.photos);
-    const remotePhotos = normalizeEntryMap(remoteRecord.photos);
 
-    if (localOrphans.has(relPath)) {
+    if (localMaps.orphans.has(relPath)) {
       delete photos[relPath];
       orphans[relPath] = clonePhotoEntry(entry);
-    } else if (localPhotos.has(relPath) || remotePhotos.has(relPath)) {
+    } else if (
+      localMaps.photos.has(relPath) ||
+      remoteMaps.photos.has(relPath)
+    ) {
       photos[relPath] = clonePhotoEntry(entry);
       delete orphans[relPath];
     } else {
