@@ -173,7 +173,10 @@ export function createThumbnailController({
     const inFlightRecord = inFlightWrites.get(relPath);
     if (inFlightRecord) {
       storeObjectUrl(relPath, inFlightRecord.blob);
-      sourceDimensions.set(relPath, inFlightRecord);
+      sourceDimensions.set(relPath, {
+        width: inFlightRecord.width,
+        height: inFlightRecord.height,
+      });
       onThumbnailUpdated?.(relPath);
       return;
     }
@@ -193,7 +196,10 @@ export function createThumbnailController({
       loadingFromCache.delete(relPath);
 
       if (record) {
-        sourceDimensions.set(relPath, record);
+        sourceDimensions.set(relPath, {
+          width: record.width,
+          height: record.height,
+        });
         if (renderedPaths.has(relPath)) {
           storeObjectUrl(relPath, record.blob);
           onThumbnailUpdated?.(relPath);
@@ -263,7 +269,7 @@ export function createThumbnailController({
 
       if (ok && blob) {
         failedPaths.delete(relPath);
-        sourceDimensions.set(relPath, { blob, width, height });
+        sourceDimensions.set(relPath, { width, height });
         if (!cachedPaths.has(relPath)) {
           generatedPaths.add(relPath);
         }

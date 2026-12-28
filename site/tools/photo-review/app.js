@@ -869,6 +869,7 @@ function init() {
       file,
       photoList.getAllPhotos(),
     );
+    if (result.cancelled) return;
     if (!result.ok) {
       statusUI.showBanner({
         message: buildImportErrorBannerMessage(result.message),

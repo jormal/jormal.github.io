@@ -699,7 +699,12 @@ export function createSessionController({
       return { ok: false, message: '읽기 전용 상태에서는 가져올 수 없습니다.' };
     }
 
+    const targetState = state;
+    const myToken = sessionToken;
+    const isStale = () =>
+      myToken !== sessionToken || targetState !== state || !targetState.active;
     const parsed = await importRecordFromFile(file);
+    if (isStale()) return { cancelled: true };
     if (parsed.status === 'unreadable') {
       return { ok: false, message: parsed.message };
     }
@@ -710,29 +715,36 @@ export function createSessionController({
       };
     }
 
-    const previousRecord = state.record;
-    const merged = mergeRecords(state.record, parsed.record);
+    const previousRecord = targetState.record;
+    const merged = mergeRecords(targetState.record, parsed.record);
     const reconciled = reconcileRecords(merged.record, photos);
-    state.record = reconciled.record;
-    state.lastSavedAt = computeLastSavedAt(state.record, createNowIso());
+    targetState.record = reconciled.record;
+    targetState.lastSavedAt = computeLastSavedAt(
+      targetState.record,
+      createNowIso(),
+    );
 
-    if (state.rootHandle) {
-      for (const relPath of collectChangedPaths(previousRecord, state.record)) {
-        state.pendingPaths.add(relPath);
+    if (targetState.rootHandle) {
+      for (const relPath of collectChangedPaths(
+        previousRecord,
+        targetState.record,
+      )) {
+        targetState.pendingPaths.add(relPath);
       }
     }
 
-    const persisted = await enqueuePersistFor(state);
+    const persisted = await enqueuePersistFor(targetState);
+    if (isStale()) return { cancelled: true };
 
     if (
-      canWriteFolderSession() &&
-      !state.hasWriteError &&
-      state.pendingPaths.size > 0
+      canWriteFolderSession(targetState, activeWriter) &&
+      !targetState.hasWriteError &&
+      targetState.pendingPaths.size > 0
     ) {
       void activeWriter.flushNow();
     }
 
-    const statusSnapshot = getStatusSnapshot();
+    const statusSnapshot = getStatusSnapshot(targetState);
     const crossedWarningThreshold =
       checkCrossedWarningThreshold(statusSnapshot);
 
@@ -740,7 +752,7 @@ export function createSessionController({
       ok: true,
       counts: merged.counts,
       reconnectedCount: reconciled.reconnected.length,
-      orphanCount: getSortedOrphanPaths(state.record).length,
+      orphanCount: getSortedOrphanPaths(targetState.record).length,
       persisted,
       crossedWarningThreshold,
       statusSnapshot,
